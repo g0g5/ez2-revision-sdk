@@ -289,12 +289,16 @@ int		CompressVis (byte *vis, byte *dest);
 void	OpenBSPFile( const char *filename );
 void	CloseBSPFile(void);
 void	LoadBSPFile( const char *filename );
-void	LoadBSPFile_FileSystemOnly( const char *filename );
+bool	LoadBSPFile_FileSystemOnly( const char *filename );
 void	LoadBSPFileTexinfo( const char *filename );
 void	WriteBSPFile( const char *filename, char *pUnused = NULL );
 void	PrintBSPFileSizes(void);
 void	PrintBSPPackDirectory(void);
 void	ReleasePakFileLumps(void);
+#ifdef ZIP_SUPPORT_LZMA_ENCODE
+bool RepackBSP( CUtlBuffer &input, CUtlBuffer &output, bool compress );
+#endif
+
 bool	SwapBSPFile( const char *filename, const char *swapFilename, bool bSwapOnLoad, VTFConvertFunc_t pVTFConvertFunc, VHVFixupFunc_t pVHVFixupFunc, CompressFunc_t pCompressFunc );
 bool	GetPakFileLump( const char *pBSPFilename, void **pPakData, int *pPakSize );
 bool	SetPakFileLump( const char *pBSPFilename, const char *pNewFilename, void *pPakData, int pakSize );

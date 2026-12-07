@@ -738,27 +738,26 @@ unsigned int CLZMA::Uncompress( unsigned char *pInput, unsigned char *pOutput )
 		return 0;
 	}
 
-	CLzmaDecoderState state;
-	if ( LzmaDecodeProperties( &state.Properties, ((lzma_header_t *)pInput)->properties, LZMA_PROPERTIES_SIZE ) != LZMA_RESULT_OK )
-	{
-		Assert( 0 );
-	}
-	state.Probs = (CProb *)malloc( LzmaGetNumProbs( &state.Properties ) * sizeof( CProb ) );
+	const lzma_header_t *pHeader = reinterpret_cast<const lzma_header_t *>( pInput );
+	return UncompressRaw( pHeader->properties, pInput + sizeof( lzma_header_t ), LittleLong( pHeader->lzmaSize ), pOutput, actualSize )
+		? actualSize : 0;
+}
 
-	unsigned int lzmaSize = LittleLong( ((lzma_header_t *)pInput)->lzmaSize );
+bool CLZMA::UncompressRaw( const unsigned char *pProperties, const unsigned char *pInput, unsigned int inputSize,
+                           unsigned char *pOutput, unsigned int outputSize )
+{
+	CLzmaDecoderState state;
+	if ( LzmaDecodeProperties( &state.Properties, pProperties, LZMA_PROPERTIES_SIZE ) != LZMA_RESULT_OK )
+		return false;
+
+	state.Probs = static_cast<CProb *>( malloc( LzmaGetNumProbs( &state.Properties ) * sizeof( CProb ) ) );
+	if ( !state.Probs )
+		return false;
 
 	SizeT inProcessed;
 	SizeT outProcessed;
-	int result = LzmaDecode( &state, pInput + sizeof( lzma_header_t ), lzmaSize, &inProcessed, pOutput, actualSize, &outProcessed );
+	int result = LzmaDecode( &state, pInput, inputSize, &inProcessed, pOutput, outputSize, &outProcessed );
 
 	free( state.Probs );
-
-	if ( result != LZMA_RESULT_OK || outProcessed != (SizeT)actualSize )
-	{
-		Assert( 0 );
-		return 0;
-	}
-
-	return outProcessed;
+	return result == LZMA_RESULT_OK && outProcessed == (SizeT)outputSize;
 }
-
