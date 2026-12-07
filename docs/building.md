@@ -44,6 +44,14 @@ changes are limited to the current process and restored when the script exits.
 - -CMakeArguments accepts an array of additional CMake configure arguments.
   Quote arguments containing spaces or semicolons.
 
+After moving the checkout or a build directory, rerun the same command.
+`build.ps1`, `check.ps1`, and the local EZ2 deployment helper reconfigure build
+trees that still refer to the old paths. The old cache is saved as
+`CMakeCache.pre-relocation-*.txt`; pass any custom settings you still need again
+with `build.ps1 -CMakeArguments`, using paths valid at the new location. For the
+first header check after the move, include a source that uses the header so
+Ninja can record the dependency again.
+
 ### Examples (PowerShell 7)
 
 ```powershell

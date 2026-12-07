@@ -103,6 +103,20 @@ function Invoke-CMakeBuild {
     Invoke-CMake -Arguments $arguments
 }
 
+function Get-BuildCache {
+    param([string] $Path)
+
+    $cache = @{}
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        switch -Regex -File $Path {
+            '^(CMAKE_PROJECT_NAME|CMAKE_HOME_DIRECTORY|CMAKE_CACHEFILE_DIR|REVISION_BUILD_GROUP):[^=]+=(.*)$' {
+                $cache[$Matches[1]] = $Matches[2]
+            }
+        }
+    }
+    return $cache
+}
+
 try {
     if (-not $IsWindows) {
         throw 'This script supports Windows x86 builds only. Run it with PowerShell 7 on Windows.'
@@ -132,19 +146,21 @@ try {
     if ([string]::IsNullOrWhiteSpace($BuildDirectory)) {
         $BuildDirectory = Join-Path 'build' (Join-Path ($games -join '-') $Configuration)
     }
-    $BuildDirectory = [IO.Path]::GetFullPath($BuildDirectory, $repositoryRoot)
+    $BuildDirectory = [IO.Path]::TrimEndingDirectorySeparator(
+        [IO.Path]::GetFullPath($BuildDirectory, $repositoryRoot))
 
-    if ($check) {
+    $cachePath = Join-Path $BuildDirectory 'CMakeCache.txt'
+    $cache = Get-BuildCache -Path $cachePath
+    if ($check -and $cache.REVISION_BUILD_GROUP) {
         # An object check also works in a tree configured for tools or shaders.
-        $cachePath = Join-Path $BuildDirectory 'CMakeCache.txt'
-        if (Test-Path -LiteralPath $cachePath) {
-            $cachedGroup = Select-String -LiteralPath $cachePath -Pattern '^REVISION_BUILD_GROUP:STRING=(.+)$'
-            if ($cachedGroup) {
-                $Group = $cachedGroup.Matches[0].Groups[1].Value
-            }
-        }
+        $Group = $cache.REVISION_BUILD_GROUP
     }
     $Group = $Group.ToLowerInvariant()
+
+    $relocated = $cache.CMAKE_PROJECT_NAME -ceq 'RevisionSDK' -and
+        $cache.CMAKE_HOME_DIRECTORY -and $cache.CMAKE_CACHEFILE_DIR -and (
+            [IO.Path]::GetFullPath($cache.CMAKE_HOME_DIRECTORY) -ine $repositoryRoot -or
+            [IO.Path]::GetFullPath($cache.CMAKE_CACHEFILE_DIR) -ine $BuildDirectory)
 
     $tools = Get-VisualStudioTools
     $savedEnvironment = [Environment]::GetEnvironmentVariables('Process')
@@ -159,7 +175,22 @@ try {
     Write-Host "Games: $($games -join ', '); configuration: $Configuration; group: $Group"
     Write-Host "Build directory: $BuildDirectory"
 
-    $configureArguments = @(
+    $configureArguments = @()
+    if ($relocated) {
+        $backupName = 'CMakeCache.pre-relocation-{0:yyyyMMdd-HHmmssfffffff}.txt' -f (Get-Date)
+        Copy-Item -LiteralPath $cachePath -Destination (Join-Path $BuildDirectory $backupName)
+        Write-Host "Build paths changed. Reconfiguring from scratch; previous settings are in $backupName."
+
+        # CMake resets its cache and CMakeFiles; Ninja stores dependency paths separately.
+        foreach ($name in '.ninja_deps', '.ninja_log') {
+            $path = Join-Path $BuildDirectory $name
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                Remove-Item -LiteralPath $path
+            }
+        }
+        $configureArguments += '--fresh'
+    }
+    $configureArguments += @(
         '-S', $repositoryRoot,
         '-B', $BuildDirectory,
         '-G', 'Ninja',
