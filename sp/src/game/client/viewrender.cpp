@@ -77,6 +77,7 @@
 #ifdef MAPBASE
 #include "mapbase/c_func_fake_worldportal.h"
 #include "colorcorrectionmgr.h"
+#include "movevars_shared.h"
 #endif
 
 // Projective textures
@@ -126,6 +127,7 @@ static ConVar r_threaded_renderables( "r_threaded_renderables", "0" );
 
 #ifdef MAPBASE
 static ConVar r_skybox_use_complex_views( "r_skybox_use_complex_views", "0", FCVAR_CHEAT, "Enable complex views in skyboxes, like reflective glass" );
+static ConVar r_skybox_use_new_renderer( "r_skybox_use_new_renderer", "1", FCVAR_NONE, "Use the client-side 2D skybox renderer instead of the engine renderer." );
 #endif
 
 // FIXME: This is not static because we needed to turn it off for TF2 playtests
@@ -4163,6 +4165,119 @@ void CRendering3dView::BuildRenderableRenderLists( int viewID )
 }
 
 
+#ifdef MAPBASE
+// Face orientation matches Source's skybox material suffixes.
+const CViewRender::SkyboxFace_t CViewRender::s_SkyboxFaces[SKYBOX_FACE_COUNT] =
+{
+	{ "lf", Vector( -1, 0, 0 ), Vector( 0, 1, 0 ), Vector(  0, 0, 1 ) },
+	{ "rt", Vector(  1, 0, 0 ), Vector( 0,-1, 0 ), Vector(  0, 0, 1 ) },
+	{ "ft", Vector(  0,-1, 0 ), Vector(-1, 0, 0 ), Vector(  0, 0, 1 ) },
+	{ "bk", Vector(  0, 1, 0 ), Vector( 1, 0, 0 ), Vector(  0, 0, 1 ) },
+	{ "up", Vector(  0, 0, 1 ), Vector( 0,-1, 0 ), Vector( -1, 0, 0 ) },
+	{ "dn", Vector(  0, 0,-1 ), Vector( 0,-1, 0 ), Vector(  1, 0, 0 ) },
+};
+
+void CViewRender::LoadSkyboxMaterials( const char *pszSkyName )
+{
+	int nMissingFaces = 0;
+	for ( int i = 0; i < SKYBOX_FACE_COUNT; ++i )
+	{
+		char szMaterialName[MAX_PATH];
+		V_snprintf( szMaterialName, sizeof( szMaterialName ), "skybox/%s%s", pszSkyName, s_SkyboxFaces[i].pszSuffix );
+
+		SkyboxMaterial_t &face = m_SkyboxMaterials[i];
+		// FindMaterial supplies the error material for a missing face.
+		face.material.Init( szMaterialName, TEXTURE_GROUP_SKYBOX, false );
+
+		int nResolution = 256;
+		if ( IsErrorMaterial( face.material ) )
+		{
+			++nMissingFaces;
+		}
+		else
+		{
+			// Use the base texture's dimensions: the material's mapping size can be incorrect for sky shaders.
+			bool bFound;
+			IMaterialVar *pBaseTexture = face.material->FindVar( "$basetexture", &bFound, false );
+			ITexture *pTexture = NULL;
+			if ( bFound && pBaseTexture->GetType() == MATERIAL_VAR_TYPE_STRING )
+				pTexture = materials->FindTexture( pBaseTexture->GetStringValue(), TEXTURE_GROUP_SKYBOX, false );
+			else if ( bFound && pBaseTexture->GetType() == MATERIAL_VAR_TYPE_TEXTURE )
+				pTexture = pBaseTexture->GetTextureValue();
+
+			if ( pTexture )
+				nResolution = Min( pTexture->GetMappingWidth(), pTexture->GetMappingHeight() );
+		}
+		face.flUVInset = 0.5f / nResolution;
+	}
+
+	m_SkyboxName = pszSkyName;
+	if ( nMissingFaces )
+		Warning( "Skybox \"%s\" has %d missing or invalid face materials.\n", pszSkyName, nMissingFaces );
+}
+
+void CViewRender::ReleaseSkyboxMaterials()
+{
+	for ( int i = 0; i < SKYBOX_FACE_COUNT; ++i )
+		m_SkyboxMaterials[i].material.Shutdown();
+
+	m_SkyboxName.Clear();
+}
+
+void CViewRender::DrawSkybox( const CViewSetup &view, bool bClipSkybox )
+{
+	// Check the current name when drawing so swaps and renderer toggles use the same sky.
+	const char *pszSkyName = sv_skyname.GetString();
+	if ( !m_SkyboxMaterials[0].material.IsValid() || m_SkyboxName != pszSkyName )
+		LoadSkyboxMaterials( pszSkyName );
+
+	CMatRenderContextPtr pRenderContext( materials );
+	MaterialHeightClipMode_t prevClipMode = pRenderContext->GetHeightClipMode();
+	if ( !bClipSkybox )
+		pRenderContext->SetHeightClipMode( MATERIAL_HEIGHTCLIPMODE_DISABLE );
+
+	// Even the cube's corners are inside the far plane at wide fields of view.
+	const float flDist = view.zFar * 0.5f;
+	for ( int i = 0; i < SKYBOX_FACE_COUNT; ++i )
+	{
+		const SkyboxFace_t &face = s_SkyboxFaces[i];
+		const SkyboxMaterial_t &faceMaterial = m_SkyboxMaterials[i];
+		const Vector vecCenter = view.origin + face.vecNormal * flDist;
+		const Vector vecRight = face.vecRight * flDist;
+		const Vector vecUp = face.vecUp * flDist;
+		const float flMinUV = faceMaterial.flUVInset;
+		const float flMaxUV = 1.0f - flMinUV;
+
+		IMesh *pMesh = pRenderContext->GetDynamicMesh( true, NULL, NULL, faceMaterial.material );
+		CMeshBuilder meshBuilder;
+		meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );
+
+		meshBuilder.Position3fv( ( vecCenter - vecRight + vecUp ).Base() );
+		meshBuilder.TexCoord2f( 0, flMinUV, flMinUV );
+		meshBuilder.AdvanceVertex();
+
+		meshBuilder.Position3fv( ( vecCenter + vecRight + vecUp ).Base() );
+		meshBuilder.TexCoord2f( 0, flMaxUV, flMinUV );
+		meshBuilder.AdvanceVertex();
+
+		meshBuilder.Position3fv( ( vecCenter + vecRight - vecUp ).Base() );
+		meshBuilder.TexCoord2f( 0, flMaxUV, flMaxUV );
+		meshBuilder.AdvanceVertex();
+
+		meshBuilder.Position3fv( ( vecCenter - vecRight - vecUp ).Base() );
+		meshBuilder.TexCoord2f( 0, flMinUV, flMaxUV );
+		meshBuilder.AdvanceVertex();
+
+		meshBuilder.End();
+		pMesh->Draw();
+	}
+
+	if ( !bClipSkybox )
+		pRenderContext->SetHeightClipMode( prevClipMode );
+}
+#endif // MAPBASE
+
+
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
@@ -4175,7 +4290,15 @@ void CRendering3dView::DrawWorld( float waterZAdjust )
 		return;
 	}
 
-	unsigned long engineFlags = BuildEngineDrawWorldListFlags( m_DrawFlags );
+	int nDrawFlags = m_DrawFlags;
+#ifdef MAPBASE
+	if ( ( nDrawFlags & DF_DRAWSKYBOX ) && r_skybox_use_new_renderer.GetBool() )
+	{
+		m_pMainView->DrawSkybox( *this, ( nDrawFlags & DF_CLIP_SKYBOX ) != 0 );
+		nDrawFlags &= ~DF_DRAWSKYBOX;
+	}
+#endif
+	unsigned long engineFlags = BuildEngineDrawWorldListFlags( nDrawFlags );
 
 	render->DrawWorldLists( m_pWorldRenderList, engineFlags, waterZAdjust );
 }

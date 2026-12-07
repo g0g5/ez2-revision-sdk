@@ -359,6 +359,9 @@ void CViewRender::LevelInit( void )
 //-----------------------------------------------------------------------------
 void CViewRender::LevelShutdown( void )
 {
+#ifdef MAPBASE
+	ReleaseSkyboxMaterials();
+#endif
 	g_pScreenSpaceEffects->ShutdownScreenSpaceEffects( );
 }
 
@@ -371,6 +374,9 @@ void CViewRender::Shutdown( void )
 	m_ModulateSingleColor.Shutdown( );
 	m_ScreenOverlayMaterial.Shutdown();
 	m_UnderWaterOverlayMaterial.Shutdown();
+#ifdef MAPBASE
+	ReleaseSkyboxMaterials();
+#endif
 	beams->ShutdownBeams();
 	tempents->Shutdown();
 }
