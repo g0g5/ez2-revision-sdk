@@ -24,6 +24,40 @@
 #define MAX_SOUNDSCAPE_RECURSION	8
 
 const float DEFAULT_SOUND_RADIUS = 36.0f;
+
+#ifdef EZ2
+// Separate the transition envelope from distance attenuation.
+struct soundfader_t
+{
+	float current;
+	float target;
+	float start;
+	float progress;
+
+	void Begin( float volume )
+	{
+		start = current;
+		target = volume;
+		progress = 0.0f;
+	}
+
+	void Advance( float fraction )
+	{
+		if ( current == target )
+			return;
+
+		progress = MIN( progress + fraction, 1.0f );
+		float angle = progress * ( M_PI * 0.5f );
+		if ( progress == 1.0f )
+			current = target;
+		else if ( target > start )
+			current = Lerp( sinf( angle ), start, target );
+		else
+			current = Lerp( cosf( angle ), target, start );
+	}
+};
+
+#endif
 // Keep an array of all looping sounds so they can be faded in/out
 // OPTIMIZE: Get a handle/pointer to the engine's sound channel instead 
 //			of searching each frame!
@@ -31,15 +65,28 @@ struct loopingsound_t
 {
 	Vector		position;		// position (if !isAmbient)
 	const char *pWaveName;		// name of the wave file
+#ifdef EZ2
+	soundfader_t m_volume;
+#else
 	float		volumeTarget;	// target volume level (fading towards this)
 	float		volumeCurrent;	// current volume level
+#endif
 	soundlevel_t soundlevel;	// sound level (if !isAmbient)
 	int			pitch;			// pitch shift
 	int			id;				// Used to fade out sounds that don't belong to the most current setting
+#ifdef EZ2
+	int			engineGuid;
+	float		appliedVolume;
+	float		radius;			// world-space radius before distance attenuation starts
+#endif
 	bool		isAmbient;		// Ambient sounds have no spatialization - they play from everywhere
 };
 
 ConVar soundscape_fadetime( "soundscape_fadetime", "3.0", FCVAR_CHEAT, "Time to crossfade sound effects between soundscapes" );
+#ifdef EZ2
+ConVar soundscape_message( "soundscape_message", "0", 0, "Print the active soundscape when it changes" );
+ConVar soundscape_radius_debug( "soundscape_radius_debug", "0", FCVAR_CHEAT, "Print volume updates for radius-based soundscape loops" );
+#endif
 
 #include "interval.h"
 
@@ -78,6 +125,19 @@ struct subsoundscapeparams_t
 	bool	wroteDSPVolume;
 };
 
+#ifdef EZ2
+static bool ParseSoundscapeOrigin( KeyValues *pKey, Vector &origin )
+{
+	const char *pText = pKey->GetString();
+	char extra;
+	if ( sscanf( pText, " %f , %f , %f %c", &origin.x, &origin.y, &origin.z, &extra ) == 3 && origin.IsValid() )
+		return true;
+
+	Warning( "Invalid soundscape origin '%s'; expected x, y, z.\n", pText );
+	return false;
+}
+
+#endif
 class C_SoundscapeSystem : public CBaseGameSystemPerFrame
 {
 public:
@@ -177,7 +237,7 @@ public:
 	void UpdateLoopingSound( loopingsound_t &loopSound );
 	void StopLoopingSound( loopingsound_t &loopSound );
 	int AddLoopingSound( const char *pSoundName, bool isAmbient, float volume, 
-		soundlevel_t soundLevel, int pitch, const Vector &position );
+		soundlevel_t soundLevel, int pitch, const Vector &position, float radius = 0.0f );
 	int AddRandomSound( const randomsound_t &sound );
 	void PlayRandomSound( randomsound_t &sound );
 	void UpdateRandomSounds( float gameClock );
@@ -244,6 +304,10 @@ private:
 	int							m_forcedSoundscapeIndex;// >= 0 if this a "forced" soundscape? i.e. debug mode?
 	float						m_forcedSoundscapeRadius;// distance to spatialized sounds
 
+#ifdef EZ2
+	float m_flFadeRate;
+
+#endif
 	static ConVar *m_pDSPVolumeVar;
 	static ConVar *m_pSoundMixerVar;
 
@@ -499,6 +563,9 @@ void C_SoundscapeSystem::ForceSoundscape( const char *pSoundscapeName, float rad
 	{
 		m_forcedSoundscapeIndex = index;
 		m_forcedSoundscapeRadius = radius;
+#ifdef EZ2
+		DevReportSoundscapeName( index );
+#endif
 		g_SoundscapeSystem.StartNewSoundscape( SoundscapeByIndex(index) );
 	}
 	else
@@ -514,13 +581,37 @@ void C_SoundscapeSystem::DevReportSoundscapeName( int index )
 	{
 		pName = m_soundscapes[index]->GetName();
 	}
-	DevMsg( 1, "Soundscape: %s\n", pName  );
+#ifdef EZ2
+	if ( soundscape_message.GetBool() )
+	{
+		Msg( "Soundscape: %s\n", pName );
+		return;
+	}
+#endif
+	DevMsg( 1, "Soundscape: %s\n", pName );
 }
 
 
 // This makes all currently playing loops fade toward their target volume
 void C_SoundscapeSystem::UpdateLoopingSounds( float frametime )
 {
+#ifdef EZ2
+	const float fraction = frametime * m_flFadeRate;
+	for ( int i = m_loopingSounds.Count() - 1; i >= 0; --i )
+	{
+		loopingsound_t &sound = m_loopingSounds[i];
+		sound.m_volume.Advance( fraction );
+		if ( sound.m_volume.target == 0.0f && sound.m_volume.current == 0.0f )
+		{
+			StopLoopingSound( sound );
+			m_loopingSounds.FastRemove( i );
+		}
+		else
+		{
+			UpdateLoopingSound( sound );
+		}
+	}
+#else
 	float period = soundscape_fadetime.GetFloat();
 	float amount = frametime;
 	if ( period > 0 )
@@ -550,6 +641,7 @@ void C_SoundscapeSystem::UpdateLoopingSounds( float frametime )
 			}
 		}
 	}
+#endif
 }
 
 void C_SoundscapeSystem::Update( float frametime ) 
@@ -605,6 +697,29 @@ void C_SoundscapeSystem::UpdateAudioParams( audioparams_t &audio )
 // Called when a soundscape is activated (leading edge of becoming the active soundscape)
 void C_SoundscapeSystem::StartNewSoundscape( KeyValues *pSoundscape )
 {
+#ifdef EZ2
+	if ( pSoundscape )
+	{
+		// Read before processing loops, independent of the order of the keys.
+		float fadeTime = pSoundscape->GetFloat( "fadetime", 0.0f );
+		if ( !IsFinite( fadeTime ) || fadeTime <= 0.0f )
+			fadeTime = soundscape_fadetime.GetFloat();
+		m_flFadeRate = IsFinite( fadeTime ) && fadeTime > 0.0f ? 1.0f / fadeTime : 1.0f / 3.0f;
+	}
+
+	for ( int i = m_loopingSounds.Count() - 1; i >= 0; --i )
+	{
+		if ( pSoundscape )
+		{
+			m_loopingSounds[i].m_volume.Begin( 0.0f );
+		}
+		else
+		{
+			StopLoopingSound( m_loopingSounds[i] );
+			m_loopingSounds.FastRemove( i );
+		}
+	}
+#else
 	int i;
 
 	// Reset the system
@@ -618,6 +733,7 @@ void C_SoundscapeSystem::StartNewSoundscape( KeyValues *pSoundscape )
 			m_loopingSounds[i].volumeCurrent = 0;
 		}
 	}
+#endif
 	// update ID
 	m_loopingSoundId++;
 
@@ -670,6 +786,12 @@ void C_SoundscapeSystem::StartSubSoundscape( KeyValues *pSoundscape, subsoundsca
 				ProcessDSPPlayer( pKey );
 			}
 		}
+#ifdef EZ2
+		else if ( !Q_strcasecmp( pKey->GetName(), "fadetime" ) )
+		{
+			// Only the root's fadetime applies, read in StartNewSoundscape().
+		}
+#endif
 		else if ( !Q_strcasecmp( pKey->GetName(), "playlooping" ) )
 		{
 			ProcessPlayLooping( pKey, params );
@@ -752,6 +874,12 @@ void C_SoundscapeSystem::ProcessPlayLooping( KeyValues *pAmbient, const subsound
 	int pitch = PITCH_NORM;
 	int positionIndex = -1;
 	bool suppress = false;
+#ifdef EZ2
+	bool randomPosition = false;
+	bool useTextOrigin = false;
+	Vector textOrigin;
+	float radius = 0;
+#endif
 	KeyValues *pKey = pAmbient->GetFirstSubKey();
 	while ( pKey )
 	{
@@ -767,9 +895,22 @@ void C_SoundscapeSystem::ProcessPlayLooping( KeyValues *pAmbient, const subsound
 		{
 			pSoundName = pKey->GetString();
 		}
+#ifdef EZ2
+		else if ( !Q_strcasecmp( pKey->GetName(), "origin" ) )
+		{
+			if ( !ParseSoundscapeOrigin( pKey, textOrigin ) )
+				return;
+			useTextOrigin = true;
+		}
+#endif
 		else if ( !Q_strcasecmp( pKey->GetName(), "position" ) )
 		{
-			positionIndex = params.startingPosition + pKey->GetInt();
+#ifdef EZ2
+			if ( !Q_strcasecmp( pKey->GetString(), "random" ) )
+				randomPosition = true;
+			else
+#endif
+				positionIndex = params.startingPosition + pKey->GetInt();
 		}
 		else if ( !Q_strcasecmp( pKey->GetName(), "attenuation" ) )
 		{
@@ -790,6 +931,12 @@ void C_SoundscapeSystem::ProcessPlayLooping( KeyValues *pAmbient, const subsound
 		{
 			suppress = Q_atoi( pKey->GetString() ) != 0 ? true : false;
 		}
+#ifdef EZ2
+		else if ( !Q_strcasecmp( pKey->GetName(), "radius" ) )
+		{
+			radius = pKey->GetFloat();
+		}
+#endif
 		else
 		{
 			DevMsg( 1, "Ambient %s:Unknown command %s\n", pAmbient->GetName(), pKey->GetName() );
@@ -797,6 +944,17 @@ void C_SoundscapeSystem::ProcessPlayLooping( KeyValues *pAmbient, const subsound
 		pKey = pKey->GetNextKey();
 	}
 
+#ifdef EZ2
+	if ( params.positionOverride >= 0 )
+	{
+		positionIndex = params.positionOverride;
+		randomPosition = useTextOrigin = false;
+	}
+	else if ( positionIndex < 0 && !randomPosition && !useTextOrigin )
+	{
+		positionIndex = params.ambientPositionOverride;
+	}
+#else
 	if ( positionIndex < 0 )
 	{
 		positionIndex = params.ambientPositionOverride;
@@ -805,6 +963,7 @@ void C_SoundscapeSystem::ProcessPlayLooping( KeyValues *pAmbient, const subsound
 	{
 		positionIndex = params.positionOverride;
 	}
+#endif
 
 	// Sound is mared as "suppress_on_restore" so don't restart it
 	if ( IsBeingRestored() && suppress )
@@ -814,6 +973,14 @@ void C_SoundscapeSystem::ProcessPlayLooping( KeyValues *pAmbient, const subsound
 
 	if ( volume != 0 && pSoundName != NULL )
 	{
+#ifdef EZ2
+		if ( randomPosition || useTextOrigin )
+		{
+			AddLoopingSound( pSoundName, false, volume, soundlevel, pitch,
+				randomPosition ? GenerateRandomSoundPosition() : textOrigin, radius );
+			return;
+		}
+#endif
 		if ( positionIndex < 0 )
 		{
 			AddLoopingAmbient( pSoundName, volume, pitch );
@@ -826,7 +993,11 @@ void C_SoundscapeSystem::ProcessPlayLooping( KeyValues *pAmbient, const subsound
 				//DevMsg( 1, "Bad position %d\n", positionIndex );
 				return;
 			}
-			AddLoopingSound( pSoundName, false, volume, soundlevel, pitch, m_params.localSound[positionIndex] );
+			AddLoopingSound( pSoundName, false, volume, soundlevel, pitch, m_params.localSound[positionIndex]
+#ifdef EZ2
+				, radius
+#endif
+				);
 		}
 	}
 }
@@ -934,6 +1105,10 @@ void C_SoundscapeSystem::ProcessPlayRandom( KeyValues *pPlayRandom, const subsou
 	int positionIndex = -1;
 	bool suppress = false;
 	bool randomPosition = false;
+#ifdef EZ2
+	bool useTextOrigin = false;
+	Vector textOrigin;
+#endif
 	KeyValues *pKey = pPlayRandom->GetFirstSubKey();
 	while ( pKey )
 	{
@@ -996,6 +1171,14 @@ void C_SoundscapeSystem::ProcessPlayRandom( KeyValues *pPlayRandom, const subsou
 				positionIndex = params.startingPosition + pKey->GetInt();
 			}
 		}
+#ifdef EZ2
+		else if ( !Q_strcasecmp( pKey->GetName(), "origin" ) )
+		{
+			if ( !ParseSoundscapeOrigin( pKey, textOrigin ) )
+				return;
+			useTextOrigin = true;
+		}
+#endif
 		else if ( !Q_strcasecmp( pKey->GetName(), "suppress_on_restore" ) )
 		{
 			suppress = Q_atoi( pKey->GetString() ) != 0 ? true : false;
@@ -1008,6 +1191,17 @@ void C_SoundscapeSystem::ProcessPlayRandom( KeyValues *pPlayRandom, const subsou
 		pKey = pKey->GetNextKey();
 	}
 
+#ifdef EZ2
+	if ( params.positionOverride >= 0 )
+	{
+		positionIndex = params.positionOverride;
+		randomPosition = useTextOrigin = false;
+	}
+	else if ( positionIndex < 0 && !randomPosition && !useTextOrigin )
+	{
+		positionIndex = params.ambientPositionOverride;
+	}
+#else
 	if ( positionIndex < 0 )
 	{
 		positionIndex = params.ambientPositionOverride;
@@ -1017,6 +1211,7 @@ void C_SoundscapeSystem::ProcessPlayRandom( KeyValues *pPlayRandom, const subsou
 		positionIndex = params.positionOverride;
 		randomPosition = false; // override trumps random position
 	}
+#endif
 
 	// Sound is mared as "suppress_on_restore" so don't restart it
 	if ( IsBeingRestored() && suppress )
@@ -1026,7 +1221,11 @@ void C_SoundscapeSystem::ProcessPlayRandom( KeyValues *pPlayRandom, const subsou
 
 	if ( sound.waveCount != 0 )
 	{
-		if ( positionIndex < 0 && !randomPosition )
+		if ( positionIndex < 0 && !randomPosition
+#ifdef EZ2
+			&& !useTextOrigin
+#endif
+			)
 		{
 			sound.isAmbient = true;
 			AddRandomSound( sound );
@@ -1038,6 +1237,12 @@ void C_SoundscapeSystem::ProcessPlayRandom( KeyValues *pPlayRandom, const subsou
 			{
 				sound.isRandom = true;
 			}
+#ifdef EZ2
+			else if ( useTextOrigin )
+			{
+				sound.position = textOrigin;
+			}
+#endif
 			else
 			{
 				if ( positionIndex > 31 || !(m_params.localBits & (1<<positionIndex) ) )
@@ -1132,8 +1337,32 @@ int C_SoundscapeSystem::AddLoopingAmbient( const char *pSoundName, float volume,
 // add a looping sound to the list
 // NOTE: will reuse existing entry (fade from current volume) if possible
 //		this prevents pops
-int C_SoundscapeSystem::AddLoopingSound( const char *pSoundName, bool isAmbient, float volume, soundlevel_t soundlevel, int pitch, const Vector &position )
+int C_SoundscapeSystem::AddLoopingSound( const char *pSoundName, bool isAmbient, float volume, soundlevel_t soundlevel, int pitch, const Vector &position, float radius )
 {
+#ifdef EZ2
+	if ( !IsFinite( radius ) || radius <= 0.0f )
+		radius = 0.0f;
+	else
+		soundlevel = SNDLVL_NONE; // The radius supplies the distance attenuation.
+
+	for ( int i = m_loopingSounds.Count() - 1; i >= 0; --i )
+	{
+		loopingsound_t &sound = m_loopingSounds[i];
+		if ( sound.id != m_loopingSoundId && sound.isAmbient == isAmbient &&
+			 sound.pitch == pitch && sound.soundlevel == soundlevel &&
+			 ( isAmbient || VectorsAreEqual( position, sound.position, 0.1f ) ) &&
+			 !Q_strcasecmp( pSoundName, sound.pWaveName ) &&
+			 sound.engineGuid > 0 && enginesound->IsSoundStillPlaying( sound.engineGuid ) )
+		{
+			sound.id = m_loopingSoundId;
+			sound.radius = radius;
+			sound.m_volume.Begin( volume );
+			return i;
+		}
+	}
+
+	int soundSlot = -1;
+#else
 	loopingsound_t *pSoundSlot = NULL;
 	int soundSlot = m_loopingSounds.Count() - 1;
 	bool bForceSoundUpdate = false;
@@ -1183,15 +1412,22 @@ int C_SoundscapeSystem::AddLoopingSound( const char *pSoundName, bool isAmbient,
 		soundSlot--;
 	}
 
+#endif
 	if ( soundSlot < 0 )
 	{
 		// can't find the sound in the list, make a new one
 		soundSlot = m_loopingSounds.AddToTail();
+#ifdef EZ2
+		const float startVolume = isAmbient ? 0.0f : MIN( volume, 0.05f );
+		const int previousGuid = enginesound->GetGuidForLastSoundEmitted();
+#endif
 		if ( isAmbient )
 		{
 			// start at 0 and fade in
 			enginesound->EmitAmbientSound( pSoundName, 0, pitch );
-			m_loopingSounds[soundSlot].volumeCurrent = 0.0;
+#ifndef EZ2
+			m_loopingSounds[soundSlot].volumeCurrent = 0.0f;
+#endif
 		}
 		else
 		{
@@ -1201,36 +1437,61 @@ int C_SoundscapeSystem::AddLoopingSound( const char *pSoundName, bool isAmbient,
 			EmitSound_t ep;
 			ep.m_nChannel = CHAN_STATIC;
 			ep.m_pSoundName =  pSoundName;
-			ep.m_flVolume = 0.05;
+#ifdef EZ2
+			ep.m_flVolume = startVolume;
+			ep.m_nFlags = SND_DO_NOT_OVERWRITE_EXISTING_ON_CHANNEL;
+#else
+			ep.m_flVolume = 0.05f;
+#endif
 			ep.m_SoundLevel = soundlevel;
 			ep.m_nPitch = pitch;
 			ep.m_pOrigin = &position;
 
 			C_BaseEntity::EmitSound( filter, SOUND_FROM_WORLD, ep );
-			m_loopingSounds[soundSlot].volumeCurrent = 0.05;
+#ifndef EZ2
+			m_loopingSounds[soundSlot].volumeCurrent = 0.05f;
+#endif
 		}
+#ifdef EZ2
+		loopingsound_t &newSound = m_loopingSounds[soundSlot];
+		newSound.engineGuid = enginesound->GetGuidForLastSoundEmitted();
+		if ( newSound.engineGuid == previousGuid )
+			newSound.engineGuid = 0; // No new engine channel was started.
+		newSound.appliedVolume = startVolume;
+		newSound.m_volume.current = 0.0f;
+#endif
 	}
 	loopingsound_t &sound = m_loopingSounds[soundSlot];
 	// fill out the slot
 	sound.pWaveName = pSoundName;
+#ifdef EZ2
+	sound.radius = radius;
+	sound.m_volume.Begin( volume );
+#else
 	sound.volumeTarget = volume;
+#endif
 	sound.pitch = pitch;
 	sound.id = m_loopingSoundId;
 	sound.isAmbient = isAmbient;
 	sound.position = position;
 	sound.soundlevel = soundlevel;
-	
+
+#ifndef EZ2
 	if (bForceSoundUpdate)
 	{
 		UpdateLoopingSound(sound);
 	}
+#endif
 
 	return soundSlot;
 }
 
-// stop this loop forever
 void C_SoundscapeSystem::StopLoopingSound( loopingsound_t &loopSound )
 {
+#ifdef EZ2
+	if ( loopSound.engineGuid > 0 )
+		enginesound->StopSoundByGuid( loopSound.engineGuid );
+#else
 	if ( loopSound.isAmbient )
 	{
 		enginesound->EmitAmbientSound( loopSound.pWaveName, 0, 0, SND_STOP );
@@ -1239,11 +1500,27 @@ void C_SoundscapeSystem::StopLoopingSound( loopingsound_t &loopSound )
 	{
 		C_BaseEntity::StopSound( SOUND_FROM_WORLD, CHAN_STATIC, loopSound.pWaveName );
 	}
+#endif
 }
 
-// update with new volume
 void C_SoundscapeSystem::UpdateLoopingSound( loopingsound_t &loopSound )
 {
+#ifdef EZ2
+	float volume = loopSound.m_volume.current;
+	if ( loopSound.radius > 0.0f )
+	{
+		const float distance = MainViewOrigin().DistTo( loopSound.position );
+		const float excess = MAX( distance - loopSound.radius, 0.0f );
+		volume /= 1.0f + 0.5f * ( excess / loopSound.radius );
+	}
+	if ( loopSound.engineGuid > 0 && volume != loopSound.appliedVolume )
+	{
+		enginesound->SetVolumeByGuid( loopSound.engineGuid, volume );
+		loopSound.appliedVolume = volume;
+		if ( loopSound.radius > 0.0f && soundscape_radius_debug.GetBool() )
+			Msg( "Soundscape radius: %s volume %.3f\n", loopSound.pWaveName, volume );
+	}
+#else
 	if ( loopSound.isAmbient )
 	{
 		enginesound->EmitAmbientSound( loopSound.pWaveName, loopSound.volumeCurrent, loopSound.pitch, SND_CHANGE_VOL );
@@ -1263,6 +1540,7 @@ void C_SoundscapeSystem::UpdateLoopingSound( loopingsound_t &loopSound )
 
 		C_BaseEntity::EmitSound( filter, SOUND_FROM_WORLD, ep );
 	}
+#endif
 }
 
 // add a recurring random sound event
