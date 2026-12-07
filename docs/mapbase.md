@@ -8,6 +8,15 @@ https://www.moddb.com/mods/mapbase
 This repository contains code from Mapbase, a modification of the Source 2013 SDK which serves as a combined package
 of general-purpose improvements, fixes, and utility features for mods.
 
+### Later Mapbase patches adapted for EZ2 Revision
+
+- [Alien Swarm soundscapes](https://github.com/mapbase-source/source-sdk-2013/pull/553), contributed by meatspace from Petercov's Alien Swarm SDK port. See [EZ2 soundscapes](entropy-zero.md#ez2-soundscapes) for transition timing, positioning, volume and debug commands.
+- [Client-side 2D skies](https://github.com/mapbase-source/source-sdk-2013/pull/534) by copperpixel. The renderer keeps faces visible at high FOV, shows an error material on missing faces, and follows `sv_skyname` changes in single-player. Set `r_skybox_use_new_renderer 0` to compare with the engine renderer.
+- [Water refraction](https://github.com/mapbase-source/source-sdk-2013/pull/488) by Den Urakolouy. The above-water refraction pass raises the clip plane by two units. The archived `r_water_use_fix_for_bleeding` switch controls whether that pass also draws above-water geometry (on by default). Strong refraction and distant waterlines can still show clear-color bleed.
+- [BSPZip and BSPPack](https://github.com/mapbase-source/source-sdk-2013/pull/484) by Nooodles and ficool2. The tools use Revision's BSP definitions. When compressing a map, the repacker leaves `.mp3`, `.wav`, and `.vcs` entries uncompressed so the sound and shader caches can read them on map reload.
+
+### Mapbase v8.0 content
+
 Mapbase's main content in this repository may include:
 
 - 80+ custom entities (new logic entities, filters, etc.)
