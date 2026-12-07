@@ -77,6 +77,7 @@ struct loopingsound_t
 #ifdef EZ2
 	int			engineGuid;
 	float		appliedVolume;
+	float		nextEmitTime;
 	float		radius;			// world-space radius before distance attenuation starts
 #endif
 	bool		isAmbient;		// Ambient sounds have no spatialization - they play from everywhere
@@ -1334,6 +1335,35 @@ int C_SoundscapeSystem::AddLoopingAmbient( const char *pSoundName, float volume,
 	return AddLoopingSound( pSoundName, true, volume, SNDLVL_NORM, pitch, vec3_origin );
 }
 
+#ifdef EZ2
+static void EmitSoundscapeLoop( loopingsound_t &sound, float volume )
+{
+	const int previousGuid = enginesound->GetGuidForLastSoundEmitted();
+	if ( sound.isAmbient )
+	{
+		enginesound->EmitAmbientSound( sound.pWaveName, volume, sound.pitch );
+	}
+	else
+	{
+		CLocalPlayerFilter filter;
+		EmitSound_t ep;
+		ep.m_nChannel = CHAN_STATIC;
+		ep.m_pSoundName = sound.pWaveName;
+		ep.m_flVolume = volume;
+		ep.m_SoundLevel = sound.soundlevel;
+		ep.m_nPitch = sound.pitch;
+		ep.m_pOrigin = &sound.position;
+		C_BaseEntity::EmitSound( filter, SOUND_FROM_WORLD, ep );
+	}
+
+	const int guid = enginesound->GetGuidForLastSoundEmitted();
+	sound.engineGuid = guid != previousGuid && guid > 0 ? guid : 0;
+	sound.appliedVolume = volume;
+	// A loop may be culled or unavailable; don't attempt to emit it every frame.
+	sound.nextEmitTime = gpGlobals->curtime + 1.0f;
+}
+#endif
+
 // add a looping sound to the list
 // NOTE: will reuse existing entry (fade from current volume) if possible
 //		this prevents pops
@@ -1361,7 +1391,7 @@ int C_SoundscapeSystem::AddLoopingSound( const char *pSoundName, bool isAmbient,
 		}
 	}
 
-	int soundSlot = -1;
+	const int soundSlot = m_loopingSounds.AddToTail();
 #else
 	loopingsound_t *pSoundSlot = NULL;
 	int soundSlot = m_loopingSounds.Count() - 1;
@@ -1412,60 +1442,37 @@ int C_SoundscapeSystem::AddLoopingSound( const char *pSoundName, bool isAmbient,
 		soundSlot--;
 	}
 
-#endif
 	if ( soundSlot < 0 )
 	{
-		// can't find the sound in the list, make a new one
+		// Can't find the sound in the list, make a new one.
 		soundSlot = m_loopingSounds.AddToTail();
-#ifdef EZ2
-		const float startVolume = isAmbient ? 0.0f : MIN( volume, 0.05f );
-		const int previousGuid = enginesound->GetGuidForLastSoundEmitted();
-#endif
 		if ( isAmbient )
 		{
-			// start at 0 and fade in
 			enginesound->EmitAmbientSound( pSoundName, 0, pitch );
-#ifndef EZ2
 			m_loopingSounds[soundSlot].volumeCurrent = 0.0f;
-#endif
 		}
 		else
 		{
-			// non-ambients at 0 volume are culled, so start at 0.05
+			// Non-ambients at 0 volume are culled, so start at 0.05.
 			CLocalPlayerFilter filter;
-
 			EmitSound_t ep;
 			ep.m_nChannel = CHAN_STATIC;
-			ep.m_pSoundName =  pSoundName;
-#ifdef EZ2
-			ep.m_flVolume = startVolume;
-			ep.m_nFlags = SND_DO_NOT_OVERWRITE_EXISTING_ON_CHANNEL;
-#else
+			ep.m_pSoundName = pSoundName;
 			ep.m_flVolume = 0.05f;
-#endif
 			ep.m_SoundLevel = soundlevel;
 			ep.m_nPitch = pitch;
 			ep.m_pOrigin = &position;
-
 			C_BaseEntity::EmitSound( filter, SOUND_FROM_WORLD, ep );
-#ifndef EZ2
 			m_loopingSounds[soundSlot].volumeCurrent = 0.05f;
-#endif
 		}
-#ifdef EZ2
-		loopingsound_t &newSound = m_loopingSounds[soundSlot];
-		newSound.engineGuid = enginesound->GetGuidForLastSoundEmitted();
-		if ( newSound.engineGuid == previousGuid )
-			newSound.engineGuid = 0; // No new engine channel was started.
-		newSound.appliedVolume = startVolume;
-		newSound.m_volume.current = 0.0f;
-#endif
 	}
+#endif
 	loopingsound_t &sound = m_loopingSounds[soundSlot];
 	// fill out the slot
 	sound.pWaveName = pSoundName;
 #ifdef EZ2
 	sound.radius = radius;
+	sound.m_volume.current = 0.0f;
 	sound.m_volume.Begin( volume );
 #else
 	sound.volumeTarget = volume;
@@ -1476,7 +1483,10 @@ int C_SoundscapeSystem::AddLoopingSound( const char *pSoundName, bool isAmbient,
 	sound.position = position;
 	sound.soundlevel = soundlevel;
 
-#ifndef EZ2
+#ifdef EZ2
+	// Positional samples may be culled when started at zero volume.
+	EmitSoundscapeLoop( sound, isAmbient ? 0.0f : MIN( volume, 0.05f ) );
+#else
 	if (bForceSoundUpdate)
 	{
 		UpdateLoopingSound(sound);
@@ -1513,6 +1523,21 @@ void C_SoundscapeSystem::UpdateLoopingSound( loopingsound_t &loopSound )
 		const float excess = MAX( distance - loopSound.radius, 0.0f );
 		volume /= 1.0f + 0.5f * ( excess / loopSound.radius );
 	}
+	if ( loopSound.engineGuid <= 0 || !enginesound->IsSoundStillPlaying( loopSound.engineGuid ) )
+	{
+		loopSound.engineGuid = 0;
+		if ( loopSound.id != m_loopingSoundId || loopSound.m_volume.target <= 0.0f ||
+			 gpGlobals->curtime < loopSound.nextEmitTime )
+		{
+			return;
+		}
+
+		// Re-emit at the original position, then apply the current envelope and radius.
+		const float startVolume = loopSound.isAmbient ? volume :
+			MAX( volume, MIN( loopSound.m_volume.target, 0.05f ) );
+		EmitSoundscapeLoop( loopSound, startVolume );
+	}
+
 	if ( loopSound.engineGuid > 0 && volume != loopSound.appliedVolume )
 	{
 		enginesound->SetVolumeByGuid( loopSound.engineGuid, volume );
