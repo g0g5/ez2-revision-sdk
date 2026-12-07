@@ -1516,7 +1516,8 @@ int RunVBSP( int argc, char **argv )
 		// Load just the file system from the bsp
 		if( g_bKeepStaleZip && FileExists( platformBSPFileName ) )
 		{
-			LoadBSPFile_FileSystemOnly (platformBSPFileName);
+			if ( !LoadBSPFile_FileSystemOnly( platformBSPFileName ) )
+				Error( "Cannot load existing map pakfile: %s\n", platformBSPFileName );
 			// Mark as stale since the lighting could be screwed with new ents.
 			AddBufferToPak( GetPakFile(), "stale.txt", "stale", strlen( "stale" ) + 1, false );
 		}

@@ -34,6 +34,9 @@ public:
 	bool			IsCompressed( unsigned char *pInput );
 	unsigned int	GetActualSize( unsigned char *pInput );
 
+	static bool UncompressRaw( const unsigned char *pProperties, const unsigned char *pInput, unsigned int inputSize,
+	                           unsigned char *pOutput, unsigned int outputSize );
+
 private:
 };
 

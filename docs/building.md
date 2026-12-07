@@ -26,9 +26,9 @@ changes are limited to the current process and restored when the script exits.
 - -Game EZ2,EZ1,HL2,EPISODIC selects one or more games. The default is EZ2;
   -Game All selects all four games.
 - -Group game|maptools|tools|shaders|everything selects the default build group.
-  game builds the selected client/server DLLs; maptools builds VBSP, VVIS and
-  VRAD; tools includes maptools plus the other supported utilities and example
-  server plugin. everything includes game, tools and shaders. The default is game.
+  game builds the selected client/server DLLs; maptools builds VBSP, VVIS,
+  VRAD, BSPZip and BSPPack; tools includes maptools plus the other supported
+  utilities and example server plugin. everything includes game, tools and shaders. The default is game.
 - -Target selects individual configured Ninja targets instead of the default
   group, for example client_ez2, server_ez2, vbsp or captioncompiler. A game's
   targets are available only when that game is selected by -Game. Shader targets
@@ -82,6 +82,27 @@ tools or `sp/game/mod_<game>/bin` for game DLLs, even when Ninja can reuse the
 linked files. To install an E:Z mod, copy its complete mod directory, including
 the published bin files and required game content, to Steam/SteamApps/sourcemods.
 The EZ2 content directory must be supplied separately.
+
+### BSP pakfiles
+
+```powershell
+./build.ps1 -Group maptools -Target bspzip,bsppack
+```
+
+The build publishes `bspzip.exe` and `bsppack.dll` to `sp/game/bin`. Run
+BSPZip with the matching Source engine's `bin` on your `PATH` so it can load
+the filesystem runtime. For example, list the pakfile or extract its raw ZIP:
+
+```powershell
+./sp/game/bin/bspzip.exe -dir ./maps/example.bsp
+./sp/game/bin/bspzip.exe -extract ./maps/example.bsp ./example.zip
+```
+
+Run `bspzip.exe` with no arguments to see the file, list, cubemap and repack
+commands. `-repack -compress` replaces the BSP with an LZMA-compressed copy,
+keeping `.mp3`, `.wav` and `.vcs` pak entries stored. `-repack` without
+`-compress` removes compression. BSPPack supplies `IBSPPACK003`, the
+interface used by the EZ2 engine for writing cubemaps.
 
 ### Discord RPC runtime
 

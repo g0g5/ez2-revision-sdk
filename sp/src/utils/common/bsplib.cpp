@@ -10,6 +10,10 @@
 #include "mathlib/mathlib.h"
 #include "bsplib.h"
 #include "zip_utils.h"
+#ifdef ZIP_SUPPORT_LZMA_ENCODE
+#include "../lzma/bsp_lzma.h"
+#include "tier1/lzmaDecoder.h"
+#endif
 #include "scriplib.h"
 #include "utllinkedlist.h"
 #include "bsptreedata.h"
@@ -2247,7 +2251,8 @@ void LoadBSPFile( const char *filename )
 	if ( paksize > 0 )
 	{
 		GetPakFile()->ActivateByteSwapping( IsX360() );
-		GetPakFile()->ParseFromBuffer( pakbuffer, paksize );
+		if ( !GetPakFile()->ParseFromBuffer( pakbuffer, paksize ) )
+			Error( "Invalid BSP pakfile\n" );
 	}
 	else
 	{
@@ -2379,34 +2384,20 @@ void UnloadBSPFile()
 //-----------------------------------------------------------------------------
 //	LoadBSPFileFilesystemOnly
 //-----------------------------------------------------------------------------
-void LoadBSPFile_FileSystemOnly( const char *filename )
+bool LoadBSPFile_FileSystemOnly( const char *filename )
 {
-	Lumps_Init();
+	void *pPak;
+	int pakSize;
+	if ( !GetPakFileLump( filename, &pPak, &pakSize ) )
+		return false;
 
-	//
-	// load the file header
-	//
-	LoadFile( filename, (void **)&g_pBSPHeader );
-
-	ValidateHeader( filename, g_pBSPHeader );
-
-	// Load PAK file lump into appropriate data structure
-	byte *pakbuffer = NULL;
-	int paksize = CopyVariableLump<byte>( FIELD_CHARACTER, LUMP_PAKFILE, ( void ** )&pakbuffer, 1 );
-	if ( paksize > 0 )
-	{
-		GetPakFile()->ParseFromBuffer( pakbuffer, paksize );
-	}
-	else
-	{
-		GetPakFile()->Reset();
-	}
-
-	free( pakbuffer );
-
-	// everything has been copied out
-	free( g_pBSPHeader );
-	g_pBSPHeader = NULL;
+	IZip *pZip = GetPakFile();
+	pZip->Reset();
+	const bool valid = !pakSize || pZip->ParseFromBuffer( pPak, pakSize );
+	free( pPak );
+	if ( !valid )
+		Warning( "Invalid BSP pakfile: %s\n", filename );
+	return valid;
 }
 
 void ExtractZipFileFromBSP( char *pBSPFileName, char *pZipFileName )
@@ -4258,7 +4249,8 @@ void SwapPakfileLumpToDisk( const char *pInFilename )
 	if ( paksize > 0 )
 	{
 		GetPakFile()->ActivateByteSwapping( IsX360() );
-		GetPakFile()->ParseFromBuffer( pakbuffer, paksize );
+		if ( !GetPakFile()->ParseFromBuffer( pakbuffer, paksize ) )
+			Error( "Invalid BSP pakfile\n" );
 
 		ConvertPakFileContents( pInFilename );
 	}
@@ -4565,6 +4557,223 @@ bool CompressBSP( CUtlBuffer &inputBuffer, CUtlBuffer &outputBuffer, CompressFun
 	return true;
 }
 
+static bool IsBSPSpan( int size, int offset, int length )
+{
+	return offset >= 0 && length >= 0 && offset <= size && length <= size - offset;
+}
+
+// Read without decoding unrelated lumps, whose versions and limits can differ by game.
+#ifdef ZIP_SUPPORT_LZMA_ENCODE
+static bool DecompressBSPLump( const byte *pData, int size, int originalSize, CUtlBuffer &output )
+{
+	if ( size < sizeof( lzma_header_t ) || originalSize <= 0 )
+		return false;
+
+	const lzma_header_t *pHeader = reinterpret_cast<const lzma_header_t *>( pData );
+	if ( pHeader->id != LZMA_ID || LittleLong( pHeader->actualSize ) != originalSize ||
+	     LittleLong( pHeader->lzmaSize ) > size - sizeof( *pHeader ) )
+		return false;
+
+	output.EnsureCapacity( originalSize );
+	if ( !CLZMA::UncompressRaw( pHeader->properties, pData + sizeof( *pHeader ), LittleLong( pHeader->lzmaSize ),
+	                           static_cast<byte *>( output.Base() ), originalSize ) )
+		return false;
+	output.SeekPut( CUtlBuffer::SEEK_HEAD, originalSize );
+	return true;
+}
+
+// Write the original bytes if compression would not make the lump smaller.
+static bool WriteRepackedLump( CUtlBuffer &output, const byte *pData, int size, bool compress )
+{
+	if ( compress && size > sizeof( lzma_header_t ) )
+	{
+		unsigned int compressedSize;
+		byte *pCompressed = LZMA_Compress( pData, size, &compressedSize );
+		if ( pCompressed )
+		{
+			const bool smaller = compressedSize < size;
+			if ( smaller )
+				output.Put( pCompressed, compressedSize );
+			free( pCompressed );
+			if ( smaller )
+				return true;
+		}
+	}
+	output.Put( pData, size );
+	return false;
+}
+
+static bool RepackGameLump( const byte *pBSP, int bspSize, const lump_t &lump, CUtlBuffer &output, bool compress )
+{
+	if ( lump.filelen < sizeof( dgamelumpheader_t ) )
+		return false;
+
+	const dgamelumpheader_t *pHeader = reinterpret_cast<const dgamelumpheader_t *>( pBSP + lump.fileofs );
+	const dgamelump_t *pEntries = reinterpret_cast<const dgamelump_t *>( pHeader + 1 );
+	const int count = pHeader->lumpCount;
+	if ( count < 0 || count > ( lump.filelen - sizeof( *pHeader ) ) / sizeof( *pEntries ) )
+		return false;
+
+	// Compressed game lumps have a terminal entry so readers can derive each stored length.
+	const bool hasTerminator = count > 0 && pEntries[count - 1].id == 0 && pEntries[count - 1].filelen == 0;
+	const int entryCount = count - ( hasTerminator ? 1 : 0 );
+	dgamelumpheader_t outHeader = { entryCount + ( compress ? 1 : 0 ) };
+	CUtlVector<dgamelump_t> entries;
+	entries.SetCount( outHeader.lumpCount );
+	const int headerOffset = output.TellPut();
+	output.Put( &outHeader, sizeof( outHeader ) );
+	output.SeekPut( CUtlBuffer::SEEK_CURRENT, entries.Count() * sizeof( dgamelump_t ) );
+
+	for ( int i = 0; i < entryCount; ++i )
+	{
+		const dgamelump_t &in = pEntries[i];
+		const bool compressed = ( in.flags & GAMELUMPFLAG_COMPRESSED ) != 0;
+		const int storedSize = compressed && i + 1 < count && pEntries[i + 1].fileofs >= in.fileofs
+			? pEntries[i + 1].fileofs - in.fileofs : in.filelen;
+		if ( !IsBSPSpan( bspSize, in.fileofs, storedSize ) || in.filelen < 0 ||
+		     ( compressed && i + 1 == count ) )
+			return false;
+
+		const byte *pData = pBSP + in.fileofs;
+		CUtlBuffer uncompressed;
+		if ( compressed )
+		{
+			if ( !DecompressBSPLump( pData, storedSize, in.filelen, uncompressed ) )
+				return false;
+			pData = static_cast<const byte *>( uncompressed.Base() );
+		}
+
+		dgamelump_t &out = entries[i];
+		out = in;
+		out.fileofs = AlignBuffer( output, 4 );
+		out.flags &= ~GAMELUMPFLAG_COMPRESSED;
+		if ( WriteRepackedLump( output, pData, in.filelen, compress ) )
+			out.flags |= GAMELUMPFLAG_COMPRESSED;
+	}
+
+	if ( compress )
+	{
+		dgamelump_t terminator = { 0 };
+		terminator.fileofs = output.TellPut();
+		entries[entryCount] = terminator;
+	}
+
+	const int end = output.TellPut();
+	output.SeekPut( CUtlBuffer::SEEK_HEAD, headerOffset + sizeof( outHeader ) );
+	output.Put( entries.Base(), entries.Count() * sizeof( dgamelump_t ) );
+	output.SeekPut( CUtlBuffer::SEEK_HEAD, end );
+	return true;
+}
+
+static bool RepackPakLump( CUtlBuffer &output, const byte *pData, int size, bool compress )
+{
+	IZip *pOldPak = IZip::CreateZip();
+	IZip *pNewPak = IZip::CreateZip();
+	if ( !pOldPak->ParseFromBuffer( const_cast<byte *>( pData ), size ) )
+	{
+		IZip::ReleaseZip( pNewPak );
+		IZip::ReleaseZip( pOldPak );
+		return false;
+	}
+
+	int id = -1;
+	int entrySize;
+	char name[512];
+	bool success = true;
+	while ( ( id = pOldPak->GetNextFilename( id, name, sizeof( name ), entrySize ) ) != -1 )
+	{
+		CUtlBuffer entry;
+		if ( !pOldPak->ReadFileFromZip( name, false, entry ) )
+		{
+			Warning( "Cannot read pak entry: %s\n", name );
+			success = false;
+			break;
+		}
+		pNewPak->AddBufferToZip( name, entry.Base(), entry.TellPut(), false,
+		                        compress ? IZip::eCompressionType_LZMA : IZip::eCompressionType_None );
+	}
+
+	if ( success )
+		pNewPak->SaveToBuffer( output );
+	IZip::ReleaseZip( pNewPak );
+	IZip::ReleaseZip( pOldPak );
+	return success;
+}
+
+bool RepackBSP( CUtlBuffer &input, CUtlBuffer &output, bool compress )
+{
+	const int size = input.TellPut();
+	if ( size < sizeof( dheader_t ) )
+		return false;
+
+	dheader_t *pHeader = static_cast<dheader_t *>( input.Base() );
+	if ( pHeader->ident != IDBSPHEADER || pHeader->version < MINBSPVERSION || pHeader->version > BSPVERSION )
+		return false;
+	const byte *pData = static_cast<const byte *>( input.Base() );
+
+	dheader_t outHeader = *pHeader;
+	output.Put( &outHeader, sizeof( outHeader ) );
+
+	CUtlVector<SortedLump_t> order;
+	for ( int i = 0; i < HEADER_LUMPS; ++i )
+	{
+		SortedLump_t sorted = { i, &pHeader->lumps[i] };
+		order.AddToTail( sorted );
+	}
+	order.Sort( SortLumpsByOffset );
+
+	FOR_EACH_VEC( order, i )
+	{
+		const int lump = order[i].lumpNum;
+		const lump_t &in = *order[i].pLump;
+		lump_t &out = outHeader.lumps[lump];
+		out.fileofs = 0;
+		memset( out.fourCC, 0, sizeof( out.fourCC ) );
+		if ( !in.filelen )
+			continue;
+		if ( in.fileofs < sizeof( dheader_t ) || !IsBSPSpan( size, in.fileofs, in.filelen ) )
+			return false;
+
+		int originalSize;
+		memcpy( &originalSize, in.fourCC, sizeof( originalSize ) );
+		out.fileofs = AlignBuffer( output, lump == LUMP_PAKFILE ? 2048 : 4 );
+		if ( lump == LUMP_GAME_LUMP )
+		{
+			if ( originalSize || !RepackGameLump( pData, size, in, output, compress ) )
+				return false;
+		}
+		else if ( lump == LUMP_PAKFILE )
+		{
+			if ( originalSize || !RepackPakLump( output, pData + in.fileofs, in.filelen, compress ) )
+				return false;
+		}
+		else
+		{
+			const byte *pLump = pData + in.fileofs;
+			CUtlBuffer decompressed;
+			if ( originalSize )
+			{
+				if ( !DecompressBSPLump( pLump, in.filelen, originalSize, decompressed ) )
+					return false;
+				pLump = static_cast<const byte *>( decompressed.Base() );
+			}
+			else
+				originalSize = in.filelen;
+
+			if ( WriteRepackedLump( output, pLump, originalSize, compress ) )
+				memcpy( out.fourCC, &originalSize, sizeof( originalSize ) );
+		}
+		out.filelen = output.TellPut() - out.fileofs;
+	}
+
+	const int end = output.TellPut();
+	output.SeekPut( CUtlBuffer::SEEK_HEAD, 0 );
+	output.Put( &outHeader, sizeof( outHeader ) );
+	output.SeekPut( CUtlBuffer::SEEK_HEAD, end );
+	return true;
+}
+#endif // ZIP_SUPPORT_LZMA_ENCODE
+
 //-----------------------------------------------------------------------------
 //  For all lumps in a bsp: Loads the lump from file A, swaps it, writes it to file B.
 //  This limits the memory used for the swap process which helps the Xbox 360.
@@ -4788,182 +4997,97 @@ bool SwapBSPFile( const char *pInFilename, const char *pOutFilename, bool bSwapO
 	return true;
 }
 
-//-----------------------------------------------------------------------------
-// Get the pak lump from a BSP
-//-----------------------------------------------------------------------------
+static bool ReadBSPHeader( const char *pFilename, CUtlBuffer &data, dheader_t &header, CByteswap &swap )
+{
+	if ( !g_pFileSystem->ReadFile( pFilename, NULL, data ) || data.TellPut() < sizeof( header ) )
+	{
+		Warning( "Cannot read BSP header: %s\n", pFilename );
+		return false;
+	}
+
+	memcpy( &header, data.Base(), sizeof( header ) );
+	swap.ActivateByteSwapping( header.ident == BigLong( IDBSPHEADER ) );
+	swap.SwapFieldsToTargetEndian( &header );
+	if ( header.ident != IDBSPHEADER || header.version < MINBSPVERSION || header.version > BSPVERSION )
+	{
+		Warning( "Unsupported BSP header: %s\n", pFilename );
+		return false;
+	}
+
+	for ( int i = 0; i < HEADER_LUMPS; ++i )
+	{
+		const lump_t &lump = header.lumps[i];
+		if ( lump.filelen && ( lump.fileofs < sizeof( header ) || !IsBSPSpan( data.TellPut(), lump.fileofs, lump.filelen ) ) )
+		{
+			Warning( "Invalid BSP lump %d: %s\n", i, pFilename );
+			return false;
+		}
+	}
+	return true;
+}
+
 bool GetPakFileLump( const char *pBSPFilename, void **pPakData, int *pPakSize )
 {
 	*pPakData = NULL;
 	*pPakSize = 0;
-
-	if ( !g_pFileSystem->FileExists( pBSPFilename ) )
-	{
-		Warning( "Error! Couldn't open file %s!\n", pBSPFilename ); 
+	CUtlBuffer input;
+	dheader_t header;
+	CByteswap swap;
+	if ( !ReadBSPHeader( pBSPFilename, input, header, swap ) )
 		return false;
-	}
 
-	// determine endian nature
-	dheader_t *pHeader;
-	LoadFile( pBSPFilename, (void **)&pHeader );
-	bool bSwap = ( pHeader->ident == BigLong( IDBSPHEADER ) );
-	free( pHeader );
-
-	g_bSwapOnLoad = bSwap;
-	g_bSwapOnWrite = !bSwap;
-
-	OpenBSPFile( pBSPFilename );
-	
-	if ( g_pBSPHeader->lumps[LUMP_PAKFILE].filelen )
+	const lump_t &pak = header.lumps[LUMP_PAKFILE];
+	if ( pak.filelen )
 	{
-		*pPakSize = CopyVariableLump<byte>( FIELD_CHARACTER, LUMP_PAKFILE, pPakData );
+		*pPakSize = pak.filelen;
+		*pPakData = malloc( pak.filelen );
+		memcpy( *pPakData, static_cast<const byte *>( input.Base() ) + pak.fileofs, pak.filelen );
 	}
-
-	CloseBSPFile();
-
 	return true;
 }
 
-// compare function for qsort below
-static int LumpOffsetCompare( const void *pElem1, const void *pElem2 )
-{
-	int lump1 = *(byte *)pElem1;
-	int lump2 = *(byte *)pElem2;
-
-	if ( lump1 != lump2 )
-	{
-		// force LUMP_MAP_FLAGS to be first, always
-		if ( lump1 == LUMP_MAP_FLAGS )
-		{
-			return -1;
-		}
-		else if ( lump2 == LUMP_MAP_FLAGS )
-		{
-			return 1;
-		}
-
-		// force LUMP_PAKFILE to be last, always
-		if ( lump1 == LUMP_PAKFILE )
-		{
-			return 1;
-		}
-		else if ( lump2 == LUMP_PAKFILE )
-		{
-			return -1;
-		}
-	}
-
-	int fileOffset1 = g_pBSPHeader->lumps[lump1].fileofs;
-	int fileOffset2 = g_pBSPHeader->lumps[lump2].fileofs;
-
-	// invalid or empty lumps will get sorted together
-	if ( !g_pBSPHeader->lumps[lump1].filelen )
-	{
-		fileOffset1 = 0;
-	}
-
-	if ( !g_pBSPHeader->lumps[lump2].filelen )
-	{
-		fileOffset2 = 0;
-	}
-
-	// compare by offset
-	if ( fileOffset1 < fileOffset2 )
-	{
-		return -1;
-	}
-	else if ( fileOffset1 > fileOffset2 )
-	{
-		return 1;
-	}
-	return 0;
-}
-
-//-----------------------------------------------------------------------------
-// Replace the pak lump in a BSP
-//-----------------------------------------------------------------------------
 bool SetPakFileLump( const char *pBSPFilename, const char *pNewFilename, void *pPakData, int pakSize )
 {
-	if ( !g_pFileSystem->FileExists( pBSPFilename ) )
-	{
-		Warning( "Error! Couldn't open file %s!\n", pBSPFilename ); 
+	CUtlBuffer bsp;
+	dheader_t header;
+	CByteswap swap;
+	if ( !ReadBSPHeader( pBSPFilename, bsp, header, swap ) )
 		return false;
-	}
 
-	// determine endian nature
-	dheader_t *pHeader;
-	LoadFile( pBSPFilename, (void **)&pHeader );
-	bool bSwap = ( pHeader->ident == BigLong( IDBSPHEADER ) );
-	free( pHeader );
-
-	g_bSwapOnLoad = bSwap;
-	g_bSwapOnWrite = bSwap;
-
-	OpenBSPFile( pBSPFilename );
-
-	// save a copy of the old header
-	// generating a new bsp is a destructive operation
-	dheader_t oldHeader;
-	oldHeader = *g_pBSPHeader;
-
-	g_hBSPFile = SafeOpenWrite( pNewFilename );
-	if ( !g_hBSPFile )
+	// Leave other lumps where they are. In particular, game sublumps have absolute offsets.
+	lump_t &pak = header.lumps[LUMP_PAKFILE];
+	int lastLumpEnd = sizeof( header );
+	for ( int i = 0; i < HEADER_LUMPS; ++i )
 	{
-		return false;
-	}
-
-	// placeholder only, reset at conclusion
-	WriteData( &oldHeader );
-
-	// lumps must be reserialized in same relative offset order
-	// build sorted order table
-	int readOrder[HEADER_LUMPS];
-	for ( int i=0; i<HEADER_LUMPS; i++ )
-	{
-		readOrder[i] = i;
-	}
-	qsort( readOrder, HEADER_LUMPS, sizeof( int ), LumpOffsetCompare );
-
-	for ( int i = 0; i < HEADER_LUMPS; i++ )
-	{
-		int lump = readOrder[i];
-
-		if ( lump == LUMP_PAKFILE )
-		{
-			// pak lump always written last, with special alignment
+		const lump_t &lump = header.lumps[i];
+		if ( i == LUMP_PAKFILE || !lump.filelen )
 			continue;
-		}
-
-		int length = g_pBSPHeader->lumps[lump].filelen;
-		if ( length )
+		if ( pak.filelen && lump.fileofs < pak.fileofs + pak.filelen && pak.fileofs < lump.fileofs + lump.filelen )
 		{
-			// save the lump data
-			int offset = g_pBSPHeader->lumps[lump].fileofs;
-			SetAlignedLumpPosition( lump );
-			SafeWrite( g_hBSPFile, (byte *)g_pBSPHeader + offset, length );
+			Warning( "BSP pakfile overlaps lump %d: %s\n", i, pBSPFilename );
+			return false;
 		}
-		else
-		{
-			g_pBSPHeader->lumps[lump].fileofs = 0;
-		}
+		lastLumpEnd = Max( lastLumpEnd, lump.fileofs + lump.filelen );
 	}
+	if ( pak.filelen && pak.fileofs >= lastLumpEnd )
+		bsp.SeekPut( CUtlBuffer::SEEK_HEAD, pak.fileofs );
+	else if ( pak.filelen )
+		memset( static_cast<byte *>( bsp.Base() ) + pak.fileofs, 0, pak.filelen );
 
-	// Always write the pak file at the end
-	// Pad out the end of the file to a sector boundary for optimal IO
-	g_pBSPHeader->lumps[LUMP_PAKFILE].fileofs = AlignFilePosition( g_hBSPFile, XBOX_DVD_SECTORSIZE );
-	g_pBSPHeader->lumps[LUMP_PAKFILE].filelen = pakSize;
-	SafeWrite( g_hBSPFile, pPakData, pakSize );
+	pak.fileofs = AlignBuffer( bsp, XBOX_DVD_SECTORSIZE );
+	pak.filelen = pakSize;
+	memset( pak.fourCC, 0, sizeof( pak.fourCC ) );
+	bsp.Put( pPakData, pakSize );
+	AlignBuffer( bsp, XBOX_DVD_SECTORSIZE );
 
-	// Pad out the end of the file to a sector boundary for optimal IO
-	AlignFilePosition( g_hBSPFile, XBOX_DVD_SECTORSIZE );
-
-	// Write the updated header
-	g_pFileSystem->Seek( g_hBSPFile, 0, FILESYSTEM_SEEK_HEAD );
-	WriteData( g_pBSPHeader );
-	g_pFileSystem->Close( g_hBSPFile );
-
-	CloseBSPFile();
-	
-	return true;
+	const int end = bsp.TellPut();
+	swap.SwapFieldsToTargetEndian( &header );
+	bsp.SeekPut( CUtlBuffer::SEEK_HEAD, 0 );
+	bsp.Put( &header, sizeof( header ) );
+	bsp.SeekPut( CUtlBuffer::SEEK_HEAD, end );
+	CUtlBuffer result;
+	result.SetExternalBuffer( bsp.Base(), end, end, CUtlBuffer::READ_ONLY );
+	return g_pFileSystem->WriteFile( pNewFilename, NULL, result );
 }
 
 //-----------------------------------------------------------------------------
