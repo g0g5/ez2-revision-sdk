@@ -163,6 +163,10 @@ static ConVar r_WaterDrawReflection( "r_WaterDrawReflection", "1", 0, "Enable wa
 static ConVar r_ForceWaterLeaf( "r_ForceWaterLeaf", "1", 0, "Enable for optimization to water - considers view in leaf under water for purposes of culling" );
 static ConVar mat_drawwater( "mat_drawwater", "1", FCVAR_CHEAT );
 static ConVar mat_clipz( "mat_clipz", "1" );
+#ifdef EZ2
+static ConVar r_water_use_fix_for_bleeding( "r_water_use_fix_for_bleeding", "1", FCVAR_ARCHIVE,
+	"Draw above-water geometry in the refraction pass to reduce waterline bleeding." );
+#endif
 
 
 //-----------------------------------------------------------------------------
@@ -6668,6 +6672,10 @@ void CAboveWaterView::CRefractionView::Setup()
 	m_DrawFlags = DF_RENDER_REFRACTION | DF_CLIP_Z | 
 		DF_RENDER_UNDERWATER | DF_FUDGE_UP | 
 		DF_DRAW_ENTITITES ;
+#ifdef EZ2
+	if ( r_water_use_fix_for_bleeding.GetBool() )
+		m_DrawFlags |= DF_RENDER_ABOVEWATER;
+#endif
 }
 
 
@@ -6684,11 +6692,16 @@ void CAboveWaterView::CRefractionView::Draw()
 	int nSaveViewID = CurrentViewID();
 	SetupCurrentView( origin, angles, VIEW_REFRACTION );
 
-	DrawSetup( GetOuter()->m_waterHeight, m_DrawFlags, GetOuter()->m_waterZAdjust );
+	float flClipHeight = GetOuter()->m_waterHeight;
+#ifdef EZ2
+	// Include a narrow band above the surface in the refraction texture.
+	flClipHeight += 2.0f;
+#endif
+	DrawSetup( flClipHeight, m_DrawFlags, GetOuter()->m_waterZAdjust );
 
 	SetFogVolumeState( GetOuter()->m_fogInfo, true );
 	SetClearColorToFogColor();
-	DrawExecute( GetOuter()->m_waterHeight, VIEW_REFRACTION, GetOuter()->m_waterZAdjust );
+	DrawExecute( flClipHeight, VIEW_REFRACTION, GetOuter()->m_waterZAdjust );
 
 #ifdef PORTAL
 	// deal with stencil
