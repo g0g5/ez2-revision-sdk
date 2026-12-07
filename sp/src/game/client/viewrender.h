@@ -15,6 +15,9 @@
 #include "iviewrender.h"
 #include "view_shared.h"
 #include "replay/ireplayscreenshotsystem.h"
+#ifdef MAPBASE
+#include "tier1/utlstring.h"
+#endif
 
 
 //-----------------------------------------------------------------------------
@@ -438,6 +441,11 @@ public:
 	{
 		m_UnderWaterOverlayMaterial.Init( pMaterial );
 	}
+
+#ifdef MAPBASE
+	void			DrawSkybox( const CViewSetup &view, bool bClipSkybox );
+#endif
+
 private:
 	int				m_BuildWorldListsNumber;
 
@@ -526,6 +534,29 @@ private:
 	bool m_bUsingIndexedScreenOverlays;
 #endif
 	CMaterialReference m_UnderWaterOverlayMaterial;
+
+#ifdef MAPBASE
+	void			LoadSkyboxMaterials( const char *pszSkyName );
+	void			ReleaseSkyboxMaterials();
+
+	enum { SKYBOX_FACE_COUNT = 6 };
+
+	struct SkyboxFace_t
+	{
+		const char	*pszSuffix;
+		Vector		vecNormal, vecRight, vecUp;
+	};
+
+	struct SkyboxMaterial_t
+	{
+		CMaterialReference	material;
+		float				flUVInset;
+	};
+
+	static const SkyboxFace_t s_SkyboxFaces[SKYBOX_FACE_COUNT];
+	SkyboxMaterial_t	m_SkyboxMaterials[SKYBOX_FACE_COUNT];
+	CUtlString			m_SkyboxName;
+#endif
 
 	Vector			m_vecLastFacing;
 	float			m_flCheapWaterStartDistance;
