@@ -85,6 +85,7 @@ revision-sdk/
 - [build-and-check-game-code.md](.agents/workflows/build-and-check-game-code.md) - Build and check game code.
 - [build-shaders.md](.agents/workflows/build-shaders.md) - Build shaders.
 - [deploy-game-binaries.md](.agents/workflows/deploy-game-binaries.md) - Deploy and distribute game binaries.
+- [playtest-with-scc.md](.agents/workflows/playtest-with-scc.md) - Use `scc` only when the user explicitly requests an in-game test.
 
 ## Notes
 
