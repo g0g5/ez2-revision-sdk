@@ -4,9 +4,14 @@ Entropy Zero 2: Revision builds on the original EZ2 single-player code and incor
 
 ## Features adapted from other projects
 
-- **Rendering.** Integrated LUX-Shaders with legacy Mapbase material support and the SDK2013CE Shader Model 3 fix. Mapbase ports add client-side 2D skies that stay visible at high FOV and reduce bleeding along refractive waterlines. See the [LUX integration](docs/building.md#ez2-with-lux) and [Mapbase ports](docs/mapbase.md#later-mapbase-patches-adapted-for-ez2-revision).
-- **Soundscapes.** Mapbase's Alien Swarm playback port adds configurable crossfades and more control over sound placement and attenuation. Active loops recover after losing their audio channel, and random clips can show subtitles based on Cvoxalury's implementation. See [EZ2 soundscapes](docs/entropy-zero.md#ez2-soundscapes).
-- **Mapping.** Bronzehawk75's Mapbase patch lets mappers set per-NPC jump limits. The ported BSPZip and BSPPack tools build from source for EZ2: BSPZip inspects, edits, and repacks assets embedded in BSPs, and BSPPack supports in-engine cubemap writes. See [BSP pakfiles](docs/building.md#bsp-pakfiles).
+- [`fff7e1e`](https://github.com/g0g5/ez2-revision-sdk/commit/fff7e1ef48a7e6e547ed74c5c4ca1649c246fa26) - Ported BSPZip and BSPPack from Mapbase for BSP asset management, repacking, and in-engine cubemap generation.
+- [`b45e413`](https://github.com/g0g5/ez2-revision-sdk/commit/b45e4135fc2ec9428a5e1b58204f98bb1fd88555) - Restored active soundscape loops after audio channel loss.
+- [`77617cb`](https://github.com/g0g5/ez2-revision-sdk/commit/77617cbbea90139c8efacb98c5767755be5f902b) - Ported Alien Swarm's soundscape system from Mapbase, with configurable crossfades, sound positioning, and distance attenuation.
+- [`4e0b2ba`](https://github.com/g0g5/ez2-revision-sdk/commit/4e0b2ba89f1b6aec590334b1989764ca0cba56e9) - Ported Mapbase's client-side 2D skybox renderer to prevent missing sky faces at high FOV.
+- [`1150db9`](https://github.com/g0g5/ez2-revision-sdk/commit/1150db9035707de522b25ff25f5a867b421839a1) - Ported Mapbase's water refraction fix to reduce bleeding along waterlines.
+- [`7787df2`](https://github.com/g0g5/ez2-revision-sdk/commit/7787df2cf9de2cf5a17efe389b584a7c9121368f) - Added subtitle support for random soundscape clips based on Cvoxalury's implementation.
+- [`6e8b02f`](https://github.com/g0g5/ez2-revision-sdk/commit/6e8b02f7fb05bd260d6068180d8f4745c9d7f451) - Integrated LUX-Shaders with legacy Mapbase material support and the SDK2013CE Shader Model 3 fix.
+- [`9730398`](https://github.com/g0g5/ez2-revision-sdk/commit/973039827c2d7bef848914d87169f111c21c6a6c) - Ported Bronzehawk75's Mapbase patch for per-NPC jump limit overrides.
 
 ## Build
 
