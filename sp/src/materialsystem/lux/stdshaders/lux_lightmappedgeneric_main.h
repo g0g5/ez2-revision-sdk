@@ -132,6 +132,61 @@
 	sampler Sampler_SSAO			: register(s12);
 #endif
 
+#if PARALLAX
+sampler Sampler_HeightMap : register(s1);
+const float4 cParallax : register(REGISTER_FLOAT_058); // depth, center
+
+// Adapted from Valve's CalcParallaxedTexCoord. Return the displacement in
+// screen pixels so each transformed texture can use its own UV derivatives.
+float2 ParallaxOffset(float3 worldPos, float2 uv)
+{
+	float3 dx = ddx(worldPos);
+	float3 dy = ddy(worldPos);
+	float2 uvDx = ddx(uv);
+	float2 uvDy = ddy(uv);
+
+	// Solve for the tangential component of the view vector in the dx,dy
+	// basis. Convert depth from base UV units using the area ratio.
+	float3 area = cross(dx, dy);
+	float worldArea = length(area);
+	float uvArea = abs(uvDx.x * uvDy.y - uvDy.x * uvDx.y);
+	if (worldArea == 0.0f || uvArea == 0.0f)
+		return 0.0f;
+
+	float3 normal = area / worldArea;
+	float3 toEye = -ComputeViewDir(worldPos);
+	float cosine = saturate(abs(dot(normal, toEye)));
+	float3 side = cross(normal, toEye);
+	float2 ray = float2(dot(side, dy), -dot(side, dx));
+	ray *= cParallax.x * rsqrt(worldArea * uvArea) / max(cosine, 0.2f);
+
+	// Start at white (height 1), march down to black (0). The center
+	// height is the original brush surface. Limit travel at grazing angles.
+	float2 uvRay = uvDx * ray.x + uvDy * ray.y;
+	int steps = (int)lerp(32.0f, 8.0f, cosine);
+	float stepSize = 1.0f / steps;
+	float height = 1.0f;
+	float2 pos = uv + uvRay * (height - cParallax.y);
+	float gap = height - tex2Dgrad(Sampler_HeightMap, pos, uvDx, uvDy).r;
+
+	[loop]
+	for (int k = 0; k < steps && gap > 0.0f; ++k)
+	{
+		float previous = gap;
+		height -= stepSize;
+		pos -= uvRay * stepSize;
+		gap = height - tex2Dgrad(Sampler_HeightMap, pos, uvDx, uvDy).r;
+		if (gap <= 0.0f)
+		{
+			// Interpolate between the last two samples at the zero crossing.
+			height += stepSize * (-gap / (previous - gap));
+			break;
+		}
+	}
+	return ray * (height - cParallax.y);
+}
+#endif
+
 //==========================================================================//
 //	PS Input
 //==========================================================================//
@@ -181,6 +236,14 @@ float4 main(PS_INPUT i) : COLOR
 	// TEXCOORD0
 	float3 f3WorldPos = i.WorldPos_ProjPosZ.xyz;
 	float  f1Depth = i.WorldPos_ProjPosZ.w;
+
+	// Offset only material UVs. Both brush vertex shaders pack the
+	// transformed base, bump, mask and detail coordinates in these slots.
+	#if PARALLAX
+		float2 offset = ParallaxOffset(f3WorldPos, i.TexCoords1.xy);
+		i.TexCoords1 += ddx(i.TexCoords1) * offset.x + ddy(i.TexCoords1) * offset.y;
+		i.TexCoords2 += ddx(i.TexCoords2) * offset.x + ddy(i.TexCoords2) * offset.y;
+	#endif
 
 	// TEXCOORD1, TEXCOORD2
 	float2 f2BaseUV = i.TexCoords1.xy;

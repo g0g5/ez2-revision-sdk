@@ -92,6 +92,12 @@ BEGIN_SHADER_PARAMS
 	Declare_EnvironmentMapParameters()
 	Declare_EnvMapMaskParameters()
 	Declare_ParallaxCorrectionParameters()
+
+	SHADER_PARAM(Parallax,			SHADER_PARAM_TYPE_BOOL,		"0",	"Enable parallax occlusion mapping with $HeightMap.")
+	SHADER_PARAM(HeightMap,			SHADER_PARAM_TYPE_TEXTURE,	"",		"Linear red channel: black is low, white is high. Uses $BaseTextureTransform.")
+	SHADER_PARAM(ParallaxDepth,		SHADER_PARAM_TYPE_FLOAT,	"0.03",	"Relief depth in base texture UV units.")
+	SHADER_PARAM(ParallaxCenter,	SHADER_PARAM_TYPE_FLOAT,	"0.5",	"Height at the original surface (0 to 1).")
+
 	Declare_SeamlessParameters()
 	Declare_MiscParameters()
 
@@ -152,6 +158,9 @@ SHADER_INIT_PARAMS()
 	{
 		SetUndefined(LightWarpTexture);
 	}
+
+	DefaultFloat(ParallaxDepth, 0.03f);
+	DefaultFloat(ParallaxCenter, 0.5f);
 
 	// Scale, Bias Exponent
 	DefaultFloat3(EnvMapFresnelMinMaxExp, 1.0f, 0.0f, 5.0f);
@@ -377,6 +386,9 @@ SHADER_INIT
 	else
 		bAlternativeSelfIllum = GetBool(SelfIllumFresnel) || GetBool(SelfIllum_EnvMapMask_Alpha) || bHasSelfIllumMask;
 
+	if (GetBool(Parallax))
+		LoadTexture(HeightMap);
+
 	LoadBumpMap(BumpMap);
 
 	// ~Stock-Consistency~
@@ -499,6 +511,8 @@ SHADER_DRAW
 	// This used to be very unorderly. I sorted this by Texture now.
 	// Let's start with BaseTexture Variables.
 	bool bHasBaseTexture = IsTextureLoaded(BaseTexture);
+	bool bParallax = GetBool(Parallax) && GetFloat(ParallaxDepth) > 0.0f &&
+		IsTextureLoaded(HeightMap) && !IsErrorTexture(GetTexture(HeightMap));
 
 	// All Parameters using the BaseTextures Alpha ( Except Phong ones )
 	bool bBaseAlphaEnvMapMask = HasFlag(MATERIAL_VAR_BASEALPHAENVMAPMASK);
@@ -620,6 +634,9 @@ SHADER_DRAW
 		// s0 - $BaseTexture. Always sRGB
 		EnableSampler(SAMPLER_BASETEXTURE, true);
 
+		// s1 - $HeightMap. Linear red channel.
+		EnableSampler(bParallax, SHADER_SAMPLER1, false);
+
 		// s2 - $BumpMap. Never sRGB
 		EnableSampler(bHasNormalTexture, SAMPLER_NORMALMAP, false);
 
@@ -694,6 +711,7 @@ SHADER_DRAW
 			nLightingMode += bHasPhong * 2 + bHasPhongExponentTexture * 2; // Compacted the Statics even more using this
 			DECLARE_STATIC_PIXEL_SHADER(lux_lightmappedgeneric_flashlight_ps30);
 			SET_STATIC_PIXEL_SHADER_COMBO(LIGHTING_MODE, nLightingMode);
+			SET_STATIC_PIXEL_SHADER_COMBO(PARALLAX, bParallax);
 			SET_STATIC_PIXEL_SHADER_COMBO(DETAILTEXTURE, bHasDetailTexture);
 			SET_STATIC_PIXEL_SHADER_COMBO(XBYBASEALPHA, bBlendTintByBaseAlpha + 2 * bDesaturateWithBaseAlpha);
 			SET_STATIC_PIXEL_SHADER(lux_lightmappedgeneric_flashlight_ps30);
@@ -701,6 +719,7 @@ SHADER_DRAW
 		else if (bHasPhong)
 		{
 			DECLARE_STATIC_PIXEL_SHADER(lux_lightmappedgeneric_phong_ps30);
+			SET_STATIC_PIXEL_SHADER_COMBO(PARALLAX, bParallax);
 			SET_STATIC_PIXEL_SHADER_COMBO(DETAILTEXTURE, bHasDetailTexture);
 			SET_STATIC_PIXEL_SHADER_COMBO(SELFILLUMMODE, nSelfIllumMode);
 			SET_STATIC_PIXEL_SHADER_COMBO(ENVMAPMODE, nEnvMapMode);
@@ -712,6 +731,7 @@ SHADER_DRAW
 		else if (bHasNormalTexture)
 		{
 			DECLARE_STATIC_PIXEL_SHADER(lux_lightmappedgeneric_bump_ps30);
+			SET_STATIC_PIXEL_SHADER_COMBO(PARALLAX, bParallax);
 			SET_STATIC_PIXEL_SHADER_COMBO(DETAILTEXTURE, bHasDetailTexture);
 			SET_STATIC_PIXEL_SHADER_COMBO(SELFILLUMMODE, nSelfIllumMode);
 			SET_STATIC_PIXEL_SHADER_COMBO(ENVMAPMODE, nEnvMapMode);
@@ -723,6 +743,7 @@ SHADER_DRAW
 		else
 		{
 			DECLARE_STATIC_PIXEL_SHADER(lux_lightmappedgeneric_simple_ps30);
+			SET_STATIC_PIXEL_SHADER_COMBO(PARALLAX, bParallax);
 			SET_STATIC_PIXEL_SHADER_COMBO(DETAILTEXTURE, bHasDetailTexture);
 			SET_STATIC_PIXEL_SHADER_COMBO(SELFILLUMMODE, nSelfIllumMode);
 			SET_STATIC_PIXEL_SHADER_COMBO(ENVMAPMODE, nEnvMapMode);
@@ -799,6 +820,13 @@ SHADER_DRAW
 		// s0
 		if(bHasBaseTexture)
 			SemiStaticCmds.BindTexture(SAMPLER_BASETEXTURE, BaseTexture, Frame);
+
+		// s1, c58
+		if (bParallax)
+		{
+			SemiStaticCmds.BindTexture(SHADER_SAMPLER1, HeightMap);
+			SemiStaticCmds.SetPixelShaderConstant4(REGISTER_FLOAT_058, GetFloat(ParallaxDepth), fxsaturate(GetFloat(ParallaxCenter)), 0.0f, 0.0f);
+		}
 
 		// s2
 		if (bHasNormalTexture)
