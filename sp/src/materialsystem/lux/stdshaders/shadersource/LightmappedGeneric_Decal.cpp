@@ -338,6 +338,7 @@ SHADER_DRAW
 			// We don't have Tangents so don't do Bump Mapping with the Flashlight
 			DECLARE_STATIC_PIXEL_SHADER(lux_lightmappedgeneric_flashlight_ps30);
 			SET_STATIC_PIXEL_SHADER_COMBO(LIGHTING_MODE, 0);
+			SET_STATIC_PIXEL_SHADER_COMBO(PARALLAX, false);
 			SET_STATIC_PIXEL_SHADER_COMBO(DETAILTEXTURE, bHasDetailTexture);
 			SET_STATIC_PIXEL_SHADER_COMBO(XBYBASEALPHA, bBlendTintByBaseAlpha + 2 * bDesaturateWithBaseAlpha);
 			SET_STATIC_PIXEL_SHADER(lux_lightmappedgeneric_flashlight_ps30);

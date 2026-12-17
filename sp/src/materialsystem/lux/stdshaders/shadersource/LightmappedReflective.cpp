@@ -335,6 +335,7 @@ SHADER_DRAW
 			DECLARE_STATIC_PIXEL_SHADER(lux_lightmappedgeneric_flashlight_ps30);
 			int nLightingMode = bHasNormalTexture + bHasSSBump;
 			SET_STATIC_PIXEL_SHADER_COMBO(LIGHTING_MODE, nLightingMode);
+			SET_STATIC_PIXEL_SHADER_COMBO(PARALLAX, false);
 			SET_STATIC_PIXEL_SHADER_COMBO(DETAILTEXTURE, bHasDetailTexture);
 			SET_STATIC_PIXEL_SHADER_COMBO(XBYBASEALPHA, 0); // NOPE
 			SET_STATIC_PIXEL_SHADER(lux_lightmappedgeneric_flashlight_ps30);
