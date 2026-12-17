@@ -110,6 +110,10 @@ public:
 
 	virtual void ComputeShadowDepthTextures( const CViewSetup &pView ) = 0;
 
+#ifdef EZ2
+	virtual ITexture *GetFlashlightDepth( ClientShadowHandle_t handle, FlashlightState_t &state, VMatrix &worldToTexture ) = 0;
+#endif
+
 };
 
 

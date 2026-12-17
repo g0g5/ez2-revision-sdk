@@ -13,6 +13,9 @@
 
 #include "c_baseentity.h"
 #include "basetypes.h"
+#ifdef EZ2
+#include "mathlib/vector4d.h"
+#endif
 
 #ifdef ASW_PROJECTED_TEXTURES
 
@@ -40,6 +43,15 @@ public:
 #endif
 
 	void	UpdateLight( void );
+
+#ifdef EZ2
+	virtual bool ShouldDraw();
+	virtual bool IsTransparent() { return true; }
+	virtual RenderGroup_t GetRenderGroup() { return RENDER_GROUP_TRANSLUCENT_ENTITY; }
+	virtual void GetRenderBounds( Vector &mins, Vector &maxs );
+	virtual void GetRenderBoundsWorldspace( Vector &mins, Vector &maxs );
+	virtual int DrawModel( int flags );
+#endif
 
 	C_EnvProjectedTexture();
 	~C_EnvProjectedTexture();
@@ -69,6 +81,19 @@ private:
 	float		m_flLightHorFOV;
 #endif
 	bool		m_bEnableShadows;
+#ifdef EZ2
+	bool		m_bEnableVolumetrics;
+	float		m_flVolumetricsIntensity;
+	int			m_nVolumetricsQuality;
+	float		m_flVolumetricsFadeDistance;
+
+	void DestroyVolumetricMesh();
+	void BuildVolumetricMesh( int quality );
+	Vector4D m_VolumetricFrustum;
+	int m_nMeshQuality;
+	IMesh *m_pVolumetricMesh;
+	CMaterialReference m_VolumetricMaterial;
+#endif
 	bool		m_bLightOnlyTarget;
 	bool		m_bLightWorld;
 	bool		m_bCameraSpace;

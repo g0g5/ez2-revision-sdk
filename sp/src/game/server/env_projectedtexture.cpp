@@ -29,6 +29,14 @@ BEGIN_DATADESC( CEnvProjectedTexture )
 	DEFINE_KEYFIELD( m_flLightHorFOV, FIELD_FLOAT, "lighthorfov" ),
 #endif
 	DEFINE_KEYFIELD( m_bEnableShadows, FIELD_BOOLEAN, "enableshadows" ),
+#ifdef EZ2
+	DEFINE_KEYFIELD( m_bEnableVolumetrics, FIELD_BOOLEAN, "enablevolumetrics" ),
+	DEFINE_KEYFIELD( m_flVolumetricsIntensity, FIELD_FLOAT, "volumetricsintensity" ),
+	// 3-128 subdivisions. Fade over the last 20% of the distance in Hammer units (0 = unlimited).
+	DEFINE_KEYFIELD( m_nVolumetricsQuality, FIELD_INTEGER, "volumetricsquality" ),
+	DEFINE_KEYFIELD( m_flVolumetricsFadeDistance, FIELD_FLOAT, "volumetricsfadedistance" ),
+	DEFINE_INPUTFUNC( FIELD_BOOLEAN, "EnableVolumetrics", InputEnableVolumetrics ),
+#endif
 	DEFINE_KEYFIELD( m_bLightOnlyTarget, FIELD_BOOLEAN, "lightonlytarget" ),
 	DEFINE_KEYFIELD( m_bLightWorld, FIELD_BOOLEAN, "lightworld" ),
 	DEFINE_KEYFIELD( m_bCameraSpace, FIELD_BOOLEAN, "cameraspace" ),
@@ -101,6 +109,12 @@ IMPLEMENT_SERVERCLASS_ST( CEnvProjectedTexture, DT_EnvProjectedTexture )
 	SendPropFloat( SENDINFO( m_flLightHorFOV ) ),
 #endif
 	SendPropBool( SENDINFO( m_bEnableShadows ) ),
+#ifdef EZ2
+	SendPropBool( SENDINFO( m_bEnableVolumetrics ) ),
+	SendPropFloat( SENDINFO( m_flVolumetricsIntensity ) ),
+	SendPropInt( SENDINFO( m_nVolumetricsQuality ) ),
+	SendPropFloat( SENDINFO( m_flVolumetricsFadeDistance ) ),
+#endif
 	SendPropBool( SENDINFO( m_bLightOnlyTarget ) ),
 	SendPropBool( SENDINFO( m_bLightWorld ) ),
 	SendPropBool( SENDINFO( m_bCameraSpace ) ),
@@ -135,6 +149,12 @@ CEnvProjectedTexture::CEnvProjectedTexture( void )
 	m_bAlwaysUpdate = false;
 	m_flLightFOV = 45.0f;
 	m_bEnableShadows = false;
+#ifdef EZ2
+	m_bEnableVolumetrics = false;
+	m_flVolumetricsIntensity = 1.0f;
+	m_nVolumetricsQuality = 32;
+	m_flVolumetricsFadeDistance = 0.0f;
+#endif
 	m_bLightOnlyTarget = false;
 	m_bLightWorld = true;
 	m_bCameraSpace = false;

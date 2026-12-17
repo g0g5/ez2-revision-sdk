@@ -751,6 +751,9 @@ public:
 	// Create flashlight (projected texture light source)
 	virtual ClientShadowHandle_t CreateFlashlight( const FlashlightState_t &lightState );
 	virtual void UpdateFlashlightState( ClientShadowHandle_t shadowHandle, const FlashlightState_t &lightState );
+#ifdef EZ2
+	virtual ITexture *GetFlashlightDepth( ClientShadowHandle_t handle, FlashlightState_t &state, VMatrix &worldToTexture );
+#endif
 	virtual void DestroyFlashlight( ClientShadowHandle_t shadowHandle );
 
 	// Update a shadow
@@ -1048,6 +1051,10 @@ private:
 
 	CUtlVector< CTextureReference > m_DepthTextureCache;
 	CUtlVector< bool > m_DepthTextureCacheLocks;
+#ifdef EZ2
+	void ClearFlashlightDepths();
+	CUtlVector< ClientShadowHandle_t > m_ViewDepthShadows;
+#endif
 	int	m_nMaxDepthTextureShadows;
 
 #ifdef DYNAMIC_RTT_SHADOWS
@@ -1537,6 +1544,9 @@ void CClientShadowMgr::InitDepthTextureShadows()
 
 void CClientShadowMgr::ShutdownDepthTextureShadows() 
 {
+#ifdef EZ2
+	ClearFlashlightDepths();
+#endif
 	if( m_bDepthTextureActive )
 	{
 		// Shut down the dummy texture
@@ -2226,6 +2236,10 @@ ClientShadowHandle_t CClientShadowMgr::CreateShadow( ClientEntityHandle_t entity
 void CClientShadowMgr::UpdateFlashlightState( ClientShadowHandle_t shadowHandle, const FlashlightState_t &flashlightState )
 {
 	VPROF_BUDGET( "CClientShadowMgr::UpdateFlashlightState", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
+#ifdef EZ2
+	// A previously rendered depth map belongs to the old projection.
+	m_Shadows[shadowHandle].m_ShadowDepthTexture.Shutdown();
+#endif
 
 #ifdef ASW_PROJECTED_TEXTURES
 	if( flashlightState.m_bEnableShadows && r_flashlightdepthtexture.GetBool() )
@@ -2251,6 +2265,33 @@ void CClientShadowMgr::UpdateFlashlightState( ClientShadowHandle_t shadowHandle,
 											
 	shadowmgr->UpdateFlashlightState( m_Shadows[shadowHandle].m_ShadowHandle, flashlightState );
 }
+
+#ifdef EZ2
+void CClientShadowMgr::ClearFlashlightDepths()
+{
+	for ( int i = 0; i < m_ViewDepthShadows.Count(); ++i )
+	{
+		ClientShadowHandle_t handle = m_ViewDepthShadows[i];
+		if ( m_Shadows.IsValidIndex( handle ) )
+			m_Shadows[handle].m_ShadowDepthTexture.Shutdown();
+	}
+	m_ViewDepthShadows.RemoveAll();
+}
+
+ITexture *CClientShadowMgr::GetFlashlightDepth( ClientShadowHandle_t handle, FlashlightState_t &state, VMatrix &worldToTexture )
+{
+	if ( !m_Shadows.IsValidIndex( handle ) )
+		return NULL;
+
+	ClientShadow_t &shadow = m_Shadows[handle];
+	if ( !shadow.m_ShadowDepthTexture.IsValid() || shadow.m_ShadowDepthTexture->IsError() )
+		return NULL;
+
+	state = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );
+	worldToTexture = shadow.m_WorldToShadow;
+	return shadow.m_ShadowDepthTexture;
+}
+#endif
 
 void CClientShadowMgr::DestroyFlashlight( ClientShadowHandle_t shadowHandle )
 {
@@ -4434,6 +4475,9 @@ void CClientShadowMgr::GetFrustumExtents( ClientShadowHandle_t handle, Vector &v
 //-----------------------------------------------------------------------------
 void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 {
+#ifdef EZ2
+	ClearFlashlightDepths();
+#endif
 #ifdef ASW_PROJECTED_TEXTURES
 	if ( !r_flashlightdepthtexture.GetBool() )
 	{
@@ -4564,6 +4608,10 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 
 		// Associate the shadow depth texture and stencil bit with the flashlight for use during scene rendering
 		shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, shadowDepthTexture, 0 );
+#ifdef EZ2
+		shadow.m_ShadowDepthTexture = shadowDepthTexture;
+		m_ViewDepthShadows.AddToTail( pActiveDepthShadows[j] );
+#endif
 	}
 
 	SetViewFlashlightState( nActiveDepthShadowCount, pActiveDepthShadows );
@@ -4716,6 +4764,9 @@ bool CClientShadowMgr::LockShadowDepthTexture( CTextureReference *shadowDepthTex
 //------------------------------------------------------------------
 void CClientShadowMgr::UnlockAllShadowDepthTextures()
 {
+#ifdef EZ2
+	ClearFlashlightDepths();
+#endif
 	for (int i=0; i< m_DepthTextureCache.Count(); i++ )
 	{
 		m_DepthTextureCacheLocks[i] = false;

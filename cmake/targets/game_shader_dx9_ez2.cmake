@@ -39,6 +39,7 @@ set(revision_sources
     stdshaders/shadersource/UnlitGeneric.cpp
     stdshaders/shadersource/UnlitTwoTexture.cpp
     stdshaders/shadersource/VertexLitGeneric.cpp
+    stdshaders/shadersource/VolumetricLight.cpp
     stdshaders/shadersource/Water.cpp
     stdshaders/shadersource/WorldVertexTransition.cpp
     stdshaders/shadersource/distancealpha/DistanceAlpha_Brush.cpp
