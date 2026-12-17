@@ -1,0 +1,37 @@
+// STATIC: "FLASHLIGHTDEPTHFILTERMODE" "0..2"
+
+#define NO_FOG
+#define NO_DEPTHTODESTALPHA
+#define TONEMAP_SCALE_LINEAR
+#include "lux_common_ps_fxc.h"
+#include "lux_common_depth.h"
+
+const float4 cLight : register(c0); // rgb = light color, a = faded intensity per subdivision
+const float4 cAttenuation : register(c1);
+const float4 cDepthFactor : register(c3);
+sampler ShadowDepth : register(s1);
+sampler SceneDepth : register(s2);
+
+float4 main(float4 lightPos : TEXCOORD0, float4 screenPos : TEXCOORD1, float3 localPos : TEXCOORD2) : COLOR
+{
+	float3 uvz = lightPos.xyz / lightPos.w;
+	float3 cookie = tex2D(Sampler_BaseTexture, uvz.xy).rgb;
+
+	// Match the three shadow depth formats used by LUX projected lights.
+#if FLASHLIGHTDEPTHFILTERMODE == 0
+	float shadow = tex2Dproj(ShadowDepth, float4(uvz, 1)).x;
+#elif FLASHLIGHTDEPTHFILTERMODE == 2
+	float4 depths = tex2D(ShadowDepth, uvz.xy);
+	float shadow = dot(depths > uvz.zzzz, float4(0.25, 0.25, 0.25, 0.25));
+#else
+	float shadow = tex2D(ShadowDepth, uvz.xy).x > uvz.z;
+#endif
+
+	float dist = length(localPos);
+	float invDist = rcp(max(dist, 0.001f));
+	float falloff = saturate(dot(cAttenuation.xyz, float3(1, invDist, invDist * invDist)));
+	falloff *= saturate((1.0f - dist / cAttenuation.w) * 2.5f);
+	float fade = DepthFeathering(SceneDepth, screenPos, cDepthFactor.x) * smoothstep(7, 15, screenPos.z);
+	float3 scatter = cookie * cLight.rgb * (cLight.a * shadow * falloff * fade);
+	return LUX_Finalise(float4(scatter, 0));
+}

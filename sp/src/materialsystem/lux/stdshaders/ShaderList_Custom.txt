@@ -23,3 +23,5 @@ lux_custom_projtex_ps30.fxc
 //============================================
 // Other custom fxc Files ( Mod Shaders )
 //============================================
+lux_volumetric_light_vs30.fxc
+lux_volumetric_light_ps30.fxc

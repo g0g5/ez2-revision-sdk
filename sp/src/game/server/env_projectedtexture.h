@@ -46,6 +46,9 @@ public:
 	void InputSetCameraSpace( inputdata_t &inputdata );
 	void InputSetLightOnlyTarget( inputdata_t &inputdata );
 	void InputSetLightWorld( inputdata_t &inputdata );
+#ifdef EZ2
+	void InputEnableVolumetrics( inputdata_t &inputdata ) { m_bEnableVolumetrics = inputdata.value.Bool(); }
+#endif
 	void InputSetEnableShadows( inputdata_t &inputdata );
 	void InputSetLightColor( inputdata_t &inputdata );
 	void InputSetSpotlightTexture( inputdata_t &inputdata );
@@ -88,6 +91,12 @@ private:
 	CNetworkVar( float, m_flLightHorFOV );
 #endif
 	CNetworkVar( bool, m_bEnableShadows );
+#ifdef EZ2
+	CNetworkVar( bool, m_bEnableVolumetrics );
+	CNetworkVar( float, m_flVolumetricsIntensity );
+	CNetworkVar( int, m_nVolumetricsQuality );
+	CNetworkVar( float, m_flVolumetricsFadeDistance );
+#endif
 	CNetworkVar( bool, m_bLightOnlyTarget );
 	CNetworkVar( bool, m_bLightWorld );
 	CNetworkVar( bool, m_bCameraSpace );

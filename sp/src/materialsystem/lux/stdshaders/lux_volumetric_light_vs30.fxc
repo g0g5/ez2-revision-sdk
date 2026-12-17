@@ -1,0 +1,27 @@
+#include "lux_common_vs_fxc.h"
+
+const float4 cViewport : register(LUX_VS_FLOAT_SET0_0);
+const float4x4 cWorldToTexture : register(LUX_VS_FLOAT_SET1_0);
+
+struct VS_OUTPUT
+{
+	float4 Position : POSITION;
+	float4 LightPos : TEXCOORD0;
+	float4 ScreenPos : TEXCOORD1;
+	float3 LocalPos : TEXCOORD2;
+};
+
+VS_OUTPUT main(float4 position : POSITION)
+{
+	VS_OUTPUT o;
+	float4 world = float4(mul(position, cModel[0]), 1.0f);
+	float4 proj = mul(world, cViewProj);
+	o.Position = FixHPO(proj);
+	o.LightPos = mul(world, cWorldToTexture);
+	o.LocalPos = position.xyz;
+
+	// Match the soft-particle sampling convention, including sub-viewports.
+	float2 uv = (proj.xy * float2(1, -1) + proj.ww) * 0.5f;
+	o.ScreenPos = float4(uv * cViewport.xy + proj.w * cViewport.zw, dot(world, cViewProjZ), proj.w);
+	return o;
+}

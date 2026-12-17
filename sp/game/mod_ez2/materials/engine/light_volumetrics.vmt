@@ -1,0 +1,5 @@
+"LUX_VolumetricLight"
+{
+	"$additive" "1"
+	"$nocull" "1"
+}

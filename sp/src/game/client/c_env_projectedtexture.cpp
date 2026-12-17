@@ -8,6 +8,9 @@
 #ifdef ASW_PROJECTED_TEXTURES
 #include "C_Env_Projected_Texture.h"
 #include "vprof.h"
+#ifdef EZ2
+#include "viewrender.h"
+#endif
 #endif
 #ifdef MAPBASE
 #include "materialsystem/itexture.h"
@@ -43,6 +46,12 @@ IMPLEMENT_CLIENTCLASS_DT( C_EnvProjectedTexture, DT_EnvProjectedTexture, CEnvPro
 	RecvPropFloat(	 RECVINFO( m_flLightHorFOV )	),
 #endif
 	RecvPropBool(	 RECVINFO( m_bEnableShadows )	),
+#ifdef EZ2
+	RecvPropBool( RECVINFO( m_bEnableVolumetrics ) ),
+	RecvPropFloat( RECVINFO( m_flVolumetricsIntensity ) ),
+	RecvPropInt( RECVINFO( m_nVolumetricsQuality ) ),
+	RecvPropFloat( RECVINFO( m_flVolumetricsFadeDistance ) ),
+#endif
 	RecvPropBool(	 RECVINFO( m_bLightOnlyTarget ) ),
 	RecvPropBool(	 RECVINFO( m_bLightWorld )		),
 	RecvPropBool(	 RECVINFO( m_bCameraSpace )		),
@@ -109,6 +118,10 @@ C_EnvProjectedTexture::C_EnvProjectedTexture( void )
 {
 	m_LightHandle = CLIENTSHADOW_INVALID_HANDLE;
 	m_bForceUpdate = true;
+#ifdef EZ2
+	m_bEnableVolumetrics = false;
+	m_pVolumetricMesh = NULL;
+#endif
 #ifndef MAPBASE
 	AddToEntityList( ENTITY_LIST_SIMULATE );
 #endif
@@ -117,6 +130,9 @@ C_EnvProjectedTexture::C_EnvProjectedTexture( void )
 C_EnvProjectedTexture::~C_EnvProjectedTexture( void )
 {
 	ShutDownLightHandle();
+#ifdef EZ2
+	DestroyVolumetricMesh();
+#endif
 }
 
 void C_EnvProjectedTexture::ShutDownLightHandle( void )
@@ -129,6 +145,125 @@ void C_EnvProjectedTexture::ShutDownLightHandle( void )
 	}
 }
 
+
+#ifdef EZ2
+bool C_EnvProjectedTexture::ShouldDraw()
+{
+	return m_bState && m_bEnableShadows && m_bEnableVolumetrics && m_flVolumetricsIntensity > 0.0f;
+}
+
+void C_EnvProjectedTexture::GetRenderBounds( Vector &mins, Vector &maxs )
+{
+	Vector worldMins, worldMaxs;
+	GetRenderBoundsWorldspace( worldMins, worldMaxs );
+	ITransformAABB( RenderableToWorldTransform(), worldMins, worldMaxs, mins, maxs );
+}
+
+void C_EnvProjectedTexture::GetRenderBoundsWorldspace( Vector &mins, Vector &maxs )
+{
+	mins = maxs = GetAbsOrigin();
+	if ( m_LightHandle != CLIENTSHADOW_INVALID_HANDLE )
+	{
+		mins += m_vecExtentsMin;
+		maxs += m_vecExtentsMax;
+	}
+}
+
+void C_EnvProjectedTexture::DestroyVolumetricMesh()
+{
+	if ( m_pVolumetricMesh )
+	{
+		CMatRenderContextPtr pContext( materials );
+		pContext->DestroyStaticMesh( m_pVolumetricMesh );
+		m_pVolumetricMesh = NULL;
+	}
+}
+
+// Adapted from G-String's light-space slicing (664501ce109d4858c4b70a70547785b68245c355).
+// Cross sections face down the beam. Two radial fans cover views perpendicular to it.
+// Keep all three sets in light space so moving and rotating lights reuse the mesh.
+void C_EnvProjectedTexture::BuildVolumetricMesh( int quality )
+{
+	DestroyVolumetricMesh();
+	m_nMeshQuality = quality;
+	m_VolumetricFrustum.Init( m_flNearZ, m_flFarZ, m_flLightHorFOV, m_flLightFOV );
+	const float halfWidth = tanf( DEG2RAD( m_flLightHorFOV * 0.5f ) );
+	const float halfHeight = tanf( DEG2RAD( m_flLightFOV * 0.5f ) );
+
+	CMatRenderContextPtr pContext( materials );
+	m_pVolumetricMesh = pContext->CreateStaticMesh( VERTEX_POSITION, TEXTURE_GROUP_OTHER, m_VolumetricMaterial );
+	CMeshBuilder mesh;
+	mesh.Begin( m_pVolumetricMesh, MATERIAL_QUADS, quality * 4 );
+	for ( int axis = 0; axis < 3; ++axis )
+	{
+		int count = axis == 0 ? quality * 2 : quality;
+		for ( int i = 0; i < count; ++i )
+		{
+			float t = ( i + 0.5f ) / count;
+			// Fix one coordinate per slice and span the other two over the unit frustum.
+			Vector uvw;
+			uvw[axis] = axis == 0 ? t * t : t;
+			for ( int corner = 0; corner < 4; ++corner )
+			{
+				uvw[( axis + 1 ) % 3] = ( corner == 1 || corner == 2 ) ? 1.0f : 0.0f;
+				uvw[( axis + 2 ) % 3] = corner < 2 ? 0.0f : 1.0f;
+				float x = Lerp( uvw.x, m_flNearZ, m_flFarZ );
+				mesh.Position3f( x, x * ( 2 * uvw.y - 1 ) * halfWidth, x * ( 2 * uvw.z - 1 ) * halfHeight );
+				mesh.AdvanceVertex();
+			}
+		}
+	}
+	mesh.End();
+}
+
+int C_EnvProjectedTexture::DrawModel( int flags )
+{
+	if ( !ShouldDraw() || m_LightHandle == CLIENTSHADOW_INVALID_HANDLE || CurrentViewID() != VIEW_MAIN )
+		return 0;
+
+	FlashlightState_t light;
+	VMatrix worldToTexture;
+	ITexture *pDepth = g_pClientShadowMgr->GetFlashlightDepth( m_LightHandle, light, worldToTexture );
+	if ( !pDepth || IsErrorTexture( light.m_pSpotlightTexture ) )
+		return 0;
+
+	float intensity = m_flVolumetricsIntensity;
+	if ( m_flVolumetricsFadeDistance > 0.0f )
+	{
+		float distance = ( CurrentViewOrigin() - light.m_vecLightOrigin ).Length();
+		intensity *= RemapValClamped( distance, m_flVolumetricsFadeDistance * 0.8f, m_flVolumetricsFadeDistance, 1.0f, 0.0f );
+		if ( intensity <= 0.0f )
+			return 0;
+	}
+
+	if ( !m_VolumetricMaterial.IsValid() )
+		m_VolumetricMaterial.Init( "engine/light_volumetrics", TEXTURE_GROUP_OTHER );
+	if ( m_VolumetricMaterial->IsErrorMaterial() )
+		return 0;
+
+	int quality = clamp( m_nVolumetricsQuality, 3, 128 );
+	Vector4D frustum( m_flNearZ, m_flFarZ, m_flLightHorFOV, m_flLightFOV );
+	if ( !m_pVolumetricMesh || quality != m_nMeshQuality || frustum != m_VolumetricFrustum )
+		BuildVolumetricMesh( quality );
+
+	// Only the beam's copy carries the per-slice multiplier; the surface light stays intact.
+	light.m_Color[3] = intensity / quality;
+	matrix3x4_t transform;
+	QuaternionMatrix( light.m_quatOrientation, light.m_vecLightOrigin, transform );
+	CMatRenderContextPtr pContext( materials );
+	pContext->SetFlashlightMode( true );
+	pContext->SetFlashlightStateEx( light, worldToTexture, pDepth );
+	pContext->MatrixMode( MATERIAL_MODEL );
+	pContext->PushMatrix();
+	pContext->LoadMatrix( transform );
+	pContext->Bind( m_VolumetricMaterial );
+	m_pVolumetricMesh->Draw();
+	pContext->MatrixMode( MATERIAL_MODEL );
+	pContext->PopMatrix();
+	pContext->SetFlashlightMode( false );
+	return 1;
+}
+#endif
 
 void C_EnvProjectedTexture::SetLightColor( byte r, byte g, byte b, byte a )
 {
@@ -162,6 +297,12 @@ void C_EnvProjectedTexture::OnDataChanged( DataUpdateType_t updateType )
 	m_bForceUpdate = true;
 	UpdateLight();
 	BaseClass::OnDataChanged( updateType );
+#ifdef EZ2
+	if ( !ShouldDraw() )
+		DestroyVolumetricMesh();
+	if ( updateType != DATA_UPDATE_CREATED )
+		UpdateVisibility();
+#endif
 }
 
 static ConVar asw_perf_wtf("asw_perf_wtf", "0", FCVAR_DEVELOPMENTONLY, "Disable updating of projected shadow textures from UpdateLight" );
@@ -448,6 +589,10 @@ void C_EnvProjectedTexture::UpdateLight( void )
 
 		m_vecExtentsMin = m_vecExtentsMin - GetAbsOrigin();
 		m_vecExtentsMax = m_vecExtentsMax - GetAbsOrigin();
+#ifdef EZ2
+		if ( m_bEnableVolumetrics )
+			MarkRenderHandleDirty();
+#endif
 	}
 
 	if( m_bLightOnlyTarget )
