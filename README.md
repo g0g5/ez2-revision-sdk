@@ -31,6 +31,7 @@ Game DLLs go to `sp/game/mod_<game>/bin`, tools to `sp/game/bin`.
 - [docs/entropy-zero.md](docs/entropy-zero.md) — Entropy : Zero credits
 - [docs/mapbase.md](docs/mapbase.md) — Mapbase v8.0 notes, attribution and external content
 - [Parallax occlusion mapping](docs/parallax.md) — height maps and an example brush material
+- [Volumetric lighting](docs/volumetric-lighting.md) — set up a visible spotlight beam in Hammer and control it with a button
 - [LUX-Shaders](docs/lux.md) — upstream project overview and documentation
 - [Expanded Steam](docs/expanded-steam.md) — Steamworks, Steam Input and Steam Deck integration
 - [LICENSE](LICENSE) and [thirdpartylegalnotices.txt](thirdpartylegalnotices.txt) — Source 1 SDK license and third-party notices
