@@ -191,7 +191,9 @@ void C_EnvProjectedTexture::BuildVolumetricMesh( int quality )
 	const float halfHeight = tanf( DEG2RAD( m_flLightFOV * 0.5f ) );
 
 	CMatRenderContextPtr pContext( materials );
-	m_pVolumetricMesh = pContext->CreateStaticMesh( VERTEX_POSITION, TEXTURE_GROUP_OTHER, m_VolumetricMaterial );
+	// Match LUX_VolumetricLight explicitly, including the texture coordinates.
+	VertexFormat_t format = VERTEX_POSITION | VERTEX_TEXCOORD_SIZE( 0, 2 );
+	m_pVolumetricMesh = pContext->CreateStaticMesh( format, TEXTURE_GROUP_OTHER, m_VolumetricMaterial );
 	CMeshBuilder mesh;
 	mesh.Begin( m_pVolumetricMesh, MATERIAL_QUADS, quality * 4 );
 	for ( int axis = 0; axis < 3; ++axis )
@@ -209,6 +211,7 @@ void C_EnvProjectedTexture::BuildVolumetricMesh( int quality )
 				uvw[( axis + 2 ) % 3] = corner < 2 ? 0.0f : 1.0f;
 				float x = Lerp( uvw.x, m_flNearZ, m_flFarZ );
 				mesh.Position3f( x, x * ( 2 * uvw.y - 1 ) * halfWidth, x * ( 2 * uvw.z - 1 ) * halfHeight );
+				mesh.TexCoord2f( 0, uvw.y, uvw.z );
 				mesh.AdvanceVertex();
 			}
 		}

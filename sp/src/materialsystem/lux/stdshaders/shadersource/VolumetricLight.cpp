@@ -32,7 +32,8 @@ SHADER_DRAW
 		EnableAlphaBlending(SHADER_BLEND_ONE, SHADER_BLEND_ONE);
 		pShaderShadow->EnableAlphaWrites(false);
 		pShaderShadow->EnableSRGBWrite(true);
-		pShaderShadow->VertexShaderVertexFormat(VERTEX_POSITION, 0, NULL, 0);
+		// Position alone is below Source's 16-byte minimum vertex stride.
+		pShaderShadow->VertexShaderVertexFormat(VERTEX_POSITION, 1, NULL, 0);
 
 		EnableSampler(SHADER_SAMPLER0, true);
 		EnableSampler(SHADER_SAMPLER1, false);
