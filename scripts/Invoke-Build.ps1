@@ -151,16 +151,16 @@ try {
 
     $cachePath = Join-Path $BuildDirectory 'CMakeCache.txt'
     $cache = Get-BuildCache -Path $cachePath
-    if ($check -and $cache.REVISION_BUILD_GROUP) {
+    if ($check -and $cache['REVISION_BUILD_GROUP']) {
         # An object check also works in a tree configured for tools or shaders.
-        $Group = $cache.REVISION_BUILD_GROUP
+        $Group = $cache['REVISION_BUILD_GROUP']
     }
     $Group = $Group.ToLowerInvariant()
 
-    $relocated = $cache.CMAKE_PROJECT_NAME -ceq 'RevisionSDK' -and
-        $cache.CMAKE_HOME_DIRECTORY -and $cache.CMAKE_CACHEFILE_DIR -and (
-            [IO.Path]::GetFullPath($cache.CMAKE_HOME_DIRECTORY) -ine $repositoryRoot -or
-            [IO.Path]::GetFullPath($cache.CMAKE_CACHEFILE_DIR) -ine $BuildDirectory)
+    $relocated = $cache['CMAKE_PROJECT_NAME'] -ceq 'RevisionSDK' -and
+        $cache['CMAKE_HOME_DIRECTORY'] -and $cache['CMAKE_CACHEFILE_DIR'] -and (
+            [IO.Path]::GetFullPath($cache['CMAKE_HOME_DIRECTORY']) -ine $repositoryRoot -or
+            [IO.Path]::GetFullPath($cache['CMAKE_CACHEFILE_DIR']) -ine $BuildDirectory)
 
     $tools = Get-VisualStudioTools
     $savedEnvironment = [Environment]::GetEnvironmentVariables('Process')
