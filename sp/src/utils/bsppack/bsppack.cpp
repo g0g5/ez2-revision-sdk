@@ -1,7 +1,11 @@
 // Created by ficool2 and posted in the Valve Modding Community Discord on 4/5/2025
+#include "tier0/platform.h"
+#include <windows.h>
 #include "../common/cmdlib.h"
 #include "../common/bsplib.h"
 #include "ibsppack.h"
+
+extern "C" IMAGE_DOS_HEADER __ImageBase;
 
 static void SetFileSystem( IFileSystem *pFileSystem )
 {
@@ -14,6 +18,12 @@ class CBSPPack : public IBSPPack
 public:
 	void LoadBSPFile( IFileSystem *pFileSystem, char *filename ) override
 	{
+		// The engine can unload BSPPack before a mapper inspects its modules.
+		char path[MAX_PATH];
+		const DWORD length = GetModuleFileNameA( reinterpret_cast<HMODULE>( &__ImageBase ), path, sizeof( path ) );
+		if ( length && length < sizeof( path ) )
+			Msg( "Revision BSPPack: %s loading %s\n", path, filename );
+
 		SetFileSystem( pFileSystem );
 		::LoadBSPFile( filename );
 	}

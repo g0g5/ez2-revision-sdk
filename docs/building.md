@@ -112,6 +112,55 @@ keeping `.mp3`, `.wav` and `.vcs` pak entries stored. `-repack` without
 `-compress` removes compression. BSPPack supplies `IBSPPACK003`, the
 interface used by the EZ2 engine for writing cubemaps.
 
+#### Baking Revision cubemaps in EZ2
+
+EZ2 loads `bsppack.dll` from the **engine's** `bin` next to `hl2.exe`.
+Publishing the mod DLLs or copying BSPPack into `ez2_revision/bin` leaves
+the stock packer in use. It can crash while loading a Revision BSP such
+as `ez2_revision_01a` (579 overlays; the stock limit is 512).
+
+1. Build BSPPack as above. Make separate, writable copies of the complete
+   `EntropyZero2` and `ez2_revision` directories, including the map under
+   its original name. Use real copies, not links. Start with an unbaked
+   BSP or run BSPZip's `-deletecubemaps` on the copy before launching.
+2. With the game closed, back up the packer in the **copy** and install
+   the build. With Steam running, launch the copied executable from
+   PowerShell at the SDK root:
+
+   ```powershell
+   $engine = 'D:\Bake\EntropyZero2'
+   $mod = 'D:\Bake\ez2_revision'
+   Rename-Item "$engine\bin\bsppack.dll" 'bsppack.dll.original' -ErrorAction Stop
+   Copy-Item ./sp/game/bin/bsppack.dll "$engine\bin\" -ErrorAction Stop
+   $options = "-game `"$mod`" -condebug -novid +mat_hdr_level 2 +sv_cheats 1 +mat_specular 0"
+   $options += " +map ez2_revision_intro +ent_fire flashback_memory Kill +ent_fire flashback_fade Kill +fadein 0.1"
+   Start-Process "$engine\hl2.exe" -WorkingDirectory $engine -ArgumentList $options
+   ```
+
+3. **Skip the intro sequence.** Baking during the opening can leave all
+   24 HDR VTFs black. As soon as the map loads, run
+   `ent_fire flashback_memory Kill; ent_fire flashback_fade Kill; fadein 0.1`
+   in the console to catch any commands issued too early during startup.
+   Check `getpos`: you should be at X/Y `-448 256`, not locked at
+   `-192 256`. Then run `buildcubemaps` and wait for the map to restart.
+4. Check the new lines in the mod copy's `console.log` for
+   `Revision BSPPack: ...\EntropyZero2\bin\bsppack.dll loading maps/ez2_revision_intro.bsp`.
+   Once the full path matches the copied engine, run `map ez2_revision_01a`
+   and then `buildcubemaps`. No sequence needs to be skipped on 01a.
+5. Use BSPZip's `-dir` to check for new
+   `materials/maps/<map>/c<x>_<y>_<z>.hdr.vtf` entries (24 on intro,
+   118 on 01a rev 6). Restart the game with `+mat_specular 1` instead
+   of `+mat_specular 0`. On each map, run `sv_cheats 1; impulse 81`
+   and check that the mirrored sphere reflects the surrounding scene.
+   If 01a keeps the starting weapon equipped, in this disposable session
+   run `ent_create player_weaponstrip; ent_fire player_weaponstrip Strip`
+   and then `impulse 81` again. Quit without saving gameplay.
+
+To roll back, close the copied game and launch the original installation.
+To reuse the copied engine with the stock packer, copy
+`bsppack.dll.original` back over `bsppack.dll` in its `bin`. Restore
+the original BSP separately if you want to undo the bake.
+
 ### Discord RPC runtime
 
 All four game clients dynamically link `discord-rpc.dll`, built from the pinned
