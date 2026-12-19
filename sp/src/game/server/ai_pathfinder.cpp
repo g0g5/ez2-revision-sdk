@@ -294,10 +294,10 @@ AI_Waypoint_t *CAI_Pathfinder::FindBestPath(int startID, int endID)
 	CVarBitVec	closeBS(nNodes);
 
 	// ------------- INITIALIZE ------------------------
-	float* nodeG = (float *)stackalloc( nNodes * sizeof(float) );
-	float* nodeH = (float *)stackalloc( nNodes * sizeof(float) );
-	float* nodeF = (float *)stackalloc( nNodes * sizeof(float) );
-	int*   nodeP = (int *)stackalloc( nNodes * sizeof(int) );		// Node parent 
+	// Keep graph-sized scratch space off the x86 stack. Only G and F need to persist.
+	CUtlMemory<float> nodeG( 0, nNodes );
+	CUtlMemory<float> nodeF( 0, nNodes );
+	CUtlMemory<int> nodeP( 0, nNodes );
 
 	for (int node=0;node<nNodes;node++)
 	{
@@ -307,8 +307,7 @@ AI_Waypoint_t *CAI_Pathfinder::FindBestPath(int startID, int endID)
 
 	nodeG[startID] = 0;
 
-	nodeH[startID] = 0.1*(pAInode[startID]->GetPosition(GetHullType())-pAInode[endID]->GetPosition(GetHullType())).Length(); // Don't want to over estimate
-	nodeF[startID] = nodeG[startID] + nodeH[startID];
+	nodeF[startID] = 0.1*(pAInode[startID]->GetPosition(GetHullType())-pAInode[endID]->GetPosition(GetHullType())).Length(); // Don't want to over estimate
 
 	openBS.Set(startID);
 	closeBS.Set( startID );
@@ -316,7 +315,7 @@ AI_Waypoint_t *CAI_Pathfinder::FindBestPath(int startID, int endID)
 	// --------------- FIND BEST PATH ------------------
 	while (!openBS.IsAllClear()) 
 	{
-		int smallestID = CAI_Network::FindBSSmallest(&openBS,nodeF,nNodes);
+		int smallestID = CAI_Network::FindBSSmallest( &openBS, nodeF.Base(), nNodes );
 	
 		openBS.Clear(smallestID);
 
@@ -364,8 +363,8 @@ AI_Waypoint_t *CAI_Pathfinder::FindBestPath(int startID, int endID)
 			{
 				nodeP[testID] = smallestID;
 				nodeG[testID] = new_g;
-				nodeH[testID] = (pAInode[testID]->GetPosition(GetHullType())-pAInode[endID]->GetPosition(GetHullType())).Length();
-				nodeF[testID] = nodeG[testID] + nodeH[testID];
+				float heuristic = (pAInode[testID]->GetPosition(GetHullType())-pAInode[endID]->GetPosition(GetHullType())).Length();
+				nodeF[testID] = nodeG[testID] + heuristic;
 
 				closeBS.Set( testID );
 				openBS.Set( testID );
@@ -398,7 +397,7 @@ AI_Waypoint_t* CAI_Pathfinder::FindShortRandomPath(int startID, float minPathLen
 	
 	MARK_TASK_EXPENSIVE();
 
-	int *nodeParent	= (int *)stackalloc( sizeof(int) * nNodes );
+	CUtlMemory<int> nodeParent( 0, nNodes );
 	CVarBitVec closeBS(nNodes);
 	Vector vDirection = directionIn;
 

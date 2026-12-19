@@ -182,6 +182,9 @@ public:
 CAI_Network::CAI_Network()
 {
 	m_iNumNodes				= 0;		// Number of nodes in this network
+#ifdef EZ2
+	m_bNodeLimitExceeded = false;
+#endif
 	m_pAInode				= NULL;		// Array of all nodes in this network
 
 	m_iNearestCacheNext	= NEARNODE_CACHE_SIZE - 1;
@@ -548,7 +551,7 @@ Vector CAI_Network::GetNodePosition( Hull_t hull, int nodeID )
 		return vec3_origin;
 	}
 	
-	if ( ( nodeID < 0 ) || ( nodeID > m_iNumNodes ) )
+	if ( ( nodeID < 0 ) || ( nodeID >= m_iNumNodes ) )
 	{
 		Assert( 0 );
 		return vec3_origin;
@@ -580,7 +583,7 @@ float CAI_Network::GetNodeYaw( int nodeID )
 		return 0.0f;
 	}
 	
-	if ( ( nodeID < 0 ) || ( nodeID > m_iNumNodes ) )
+	if ( ( nodeID < 0 ) || ( nodeID >= m_iNumNodes ) )
 	{
 		Assert( 0 );
 		return 0.0f;
@@ -595,21 +598,23 @@ float CAI_Network::GetNodeYaw( int nodeID )
 
 CAI_Node *CAI_Network::AddNode( const Vector &origin, float yaw )
 {
-	// ---------------------------------------------------------------------
-	// When loaded from a file will know the number of nodes from 
-	// the start.  Otherwise init MAX_NODES of them if not initialized
-	// ---------------------------------------------------------------------
-	if (!m_pAInode || !m_pAInode[0])
-	{
-		if ( m_pAInode )
-			delete [] m_pAInode;
-		m_pAInode	= new CAI_Node*[MAX_NODES];
-	}
+	if ( !m_pAInode )
+		m_pAInode = new CAI_Node*[MAX_NODES];
 
 	if (m_iNumNodes >= MAX_NODES)
 	{
+#ifdef EZ2
+		if ( !m_bNodeLimitExceeded )
+		{
+			Warning( "AI node %d at (%.1f %.1f %.1f) exceeds the limit of %d nodes (including climb exits). "
+				"Extra nodes ignored; graph will not be saved.\n", m_iNumNodes + 1, origin.x, origin.y, origin.z, MAX_NODES );
+			m_bNodeLimitExceeded = true;
+		}
+		return NULL;
+#else
 		DevMsg( "ERROR: too many nodes in map, deleting last node.\n" );
 		m_iNumNodes--;
+#endif
 	}
 
 	m_pAInode[m_iNumNodes] = new CAI_Node( m_iNumNodes, origin, yaw );
@@ -687,7 +692,7 @@ CAI_Link *CAI_Network::CreateLink( int srcID, int destID, CAI_DynamicLink *pDyna
 
 bool CAI_Network::IsConnected(int srcID, int destID)
 {
-	if (srcID > m_iNumNodes || destID > m_iNumNodes)
+	if (srcID < 0 || destID < 0 || srcID >= m_iNumNodes || destID >= m_iNumNodes)
 	{
 		DevMsg("IsConnected called with invalid node IDs!\n");
 		return false;
