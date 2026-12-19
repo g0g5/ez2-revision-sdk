@@ -137,10 +137,10 @@ as `ez2_revision_01a` (579 overlays; the stock limit is 512).
    Start-Process "$engine\hl2.exe" -WorkingDirectory $engine -ArgumentList $options
    ```
 
-3. **Skip the intro sequence.** Its fade can leave all 24 HDR VTFs
-   completely black. The launch options above skip it. Alternatively,
-   run `ent_fire flashback_memory Kill; ent_fire flashback_fade Kill; fadein 0.1`
-   in the console just after the map loads, before the sequence starts.
+3. **Skip the intro sequence.** Baking during the opening can leave all
+   24 HDR VTFs black. As soon as the map loads, run
+   `ent_fire flashback_memory Kill; ent_fire flashback_fade Kill; fadein 0.1`
+   in the console to catch any commands issued too early during startup.
    Check `getpos`: you should be at X/Y `-448 256`, not locked at
    `-192 256`. Then run `buildcubemaps` and wait for the map to restart.
 4. Check the new lines in the mod copy's `console.log` for
@@ -152,6 +152,9 @@ as `ez2_revision_01a` (579 overlays; the stock limit is 512).
    118 on 01a rev 6). Restart the game with `+mat_specular 1` instead
    of `+mat_specular 0`. On each map, run `sv_cheats 1; impulse 81`
    and check that the mirrored sphere reflects the surrounding scene.
+   If 01a keeps the starting weapon equipped, in this disposable session
+   run `ent_create player_weaponstrip; ent_fire player_weaponstrip Strip`
+   and then `impulse 81` again. Quit without saving gameplay.
 
 To roll back, close the copied game and launch the original installation.
 To reuse the copied engine with the stock packer, copy
