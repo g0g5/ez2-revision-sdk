@@ -112,12 +112,37 @@ keeping `.mp3`, `.wav` and `.vcs` pak entries stored. `-repack` without
 `-compress` removes compression. BSPPack supplies `IBSPPACK003`, the
 interface used by the EZ2 engine for writing cubemaps.
 
-#### Baking Revision cubemaps in EZ2
+#### Deploying BSPPack to EZ2
 
 EZ2 loads `bsppack.dll` from the **engine's** `bin` next to `hl2.exe`.
 Publishing the mod DLLs or copying BSPPack into `ez2_revision/bin` leaves
 the stock packer in use. It can crash while loading a Revision BSP such
 as `ez2_revision_01a` (579 overlays; the stock limit is 512).
+
+For a new checkout, copy `local_ez2_build.example.ps1` to
+`local_ez2_build.ps1` in the repository root. This helper builds BSPPack
+alongside the four mod DLLs. By default it installs only the mod DLLs.
+To install BSPPack too,
+close the game and pass the engine root (the directory containing `hl2.exe`):
+
+```powershell
+$engine = 'C:\Program Files (x86)\Steam\steamapps\common\EntropyZero2'
+./local_ez2_build.ps1 -EngineDirectory $engine
+```
+
+To install just the last build from `sp/game/bin`, run
+`./scripts/Deploy-BSPPack.ps1 -EngineDirectory $engine`. The first install
+saves `bin/bsppack.dll.original` in the engine directory. Later installs
+keep that backup. To restore it, close the game and run:
+
+```powershell
+./scripts/Deploy-BSPPack.ps1 -EngineDirectory $engine -Restore
+```
+
+Restoring moves the backup back into place. The next install creates a
+fresh backup.
+
+#### Baking Revision cubemaps in EZ2
 
 1. Build BSPPack as above. Make separate, writable copies of the complete
    `EntropyZero2` and `ez2_revision` directories, including the map under
@@ -130,8 +155,7 @@ as `ez2_revision_01a` (579 overlays; the stock limit is 512).
    ```powershell
    $engine = 'D:\Bake\EntropyZero2'
    $mod = 'D:\Bake\ez2_revision'
-   Rename-Item "$engine\bin\bsppack.dll" 'bsppack.dll.original' -ErrorAction Stop
-   Copy-Item ./sp/game/bin/bsppack.dll "$engine\bin\" -ErrorAction Stop
+   ./scripts/Deploy-BSPPack.ps1 -EngineDirectory $engine
    $options = "-game `"$mod`" -condebug -novid +mat_hdr_level 2 +sv_cheats 1 +mat_specular 0"
    $options += " +map ez2_revision_intro +ent_fire flashback_memory Kill +ent_fire flashback_fade Kill +fadein 0.1"
    Start-Process "$engine\hl2.exe" -WorkingDirectory $engine -ArgumentList $options
@@ -157,8 +181,8 @@ as `ez2_revision_01a` (579 overlays; the stock limit is 512).
    and then `impulse 81` again. Quit without saving gameplay.
 
 To roll back, close the copied game and launch the original installation.
-To reuse the copied engine with the stock packer, copy
-`bsppack.dll.original` back over `bsppack.dll` in its `bin`. Restore
+To restore the packer in the copied engine, run
+`./scripts/Deploy-BSPPack.ps1 -EngineDirectory $engine -Restore`. Restore
 the original BSP separately if you want to undo the bake.
 
 ### Discord RPC runtime
