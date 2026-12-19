@@ -219,6 +219,12 @@ void CAI_NetworkManager::MarkDontSaveGraph()
 
 void CAI_NetworkManager::SaveNetworkGraph( void )
 {
+#ifdef EZ2
+	// Unlike save/restore suppression, overflow still allows building the accepted nodes.
+	if ( m_pNetwork->m_bNodeLimitExceeded )
+		return;
+#endif
+
 	if ( m_bDontSaveGraph )
 		return;
 
@@ -606,29 +612,21 @@ void CAI_NetworkManager::LoadNetworkGraph( void )
 
 	if ( numNodes > MAX_NODES || numNodes < 0 )
 	{
+#ifdef EZ2
+		Warning( "AI node graph %s has %d nodes (valid range 0-%d); rebuilding from the map.\n", szNrpFilename, numNodes, MAX_NODES );
+#else
 		Error( "AI node graph %s is corrupt\n", szNrpFilename );
 		DevMsg( "%s", (const char *)buf.Base() );
 		DevMsg( "\n" );
 		Assert( 0 );
+#endif
 		return;
 	}
 	
 	DevMsg( "Finishing load\n" );
 
-
-	// ------------------------------------------------------------------------
-	// If in wc_edit mode allocate extra space for nodes that might be created
-	// ------------------------------------------------------------------------
-	if ( engine->IsInEditMode() )
-	{
-		numNodes = MAX( numNodes, 1024 );
-	}
-
-	m_pNetwork->m_pAInode = new CAI_Node*[MAX( numNodes, 1 )];
-	memset( m_pNetwork->m_pAInode, 0, sizeof( CAI_Node* ) * MAX( numNodes, 1 ) );
-
 	// -------------------------------
-	// Load all the nodes to the file
+	// Load the nodes into the empty network. AddNode owns the node array.
 	// -------------------------------
 	int node;
 	for ( node = 0; node < numNodes; node++)
@@ -641,6 +639,8 @@ void CAI_NetworkManager::LoadNetworkGraph( void )
 		yaw = buf.GetFloat();
 
 		CAI_Node *new_node = m_pNetwork->AddNode( origin, yaw );
+		if ( !new_node )
+			return;
 
 		buf.Get( new_node->m_flVOffset, sizeof(new_node->m_flVOffset) );
 		new_node->m_eNodeType = (NodeType_e)buf.GetChar();
@@ -675,10 +675,6 @@ void CAI_NetworkManager::LoadNetworkGraph( void )
 	// -------------------------------
 	// Load WC lookup table
 	// -------------------------------
-	delete [] GetEditOps()->m_pNodeIndexTable;
-	GetEditOps()->m_pNodeIndexTable	= new int[MAX( m_pNetwork->m_iNumNodes, 1 )];
-	memset( GetEditOps()->m_pNodeIndexTable, 0, sizeof( int ) *MAX( m_pNetwork->m_iNumNodes, 1 ) );
-
 	for (node = 0; node < m_pNetwork->m_iNumNodes; node++)
 	{
 		GetEditOps()->m_pNodeIndexTable[node] = buf.GetInt();
@@ -2081,16 +2077,26 @@ CAI_NetworkEditTools::~CAI_NetworkEditTools()
 
 void CAI_NetworkBuilder::FloodFillZone( CAI_Node **ppNodes, CAI_Node *pNode, int zone )
 {
+	// Long chains can exhaust the x86 stack with a recursive flood fill.
+	CUtlVector<CAI_Node *> pending;
 	pNode->SetZone( zone );
+	pending.AddToTail( pNode );
 
-	for (int link = 0; link < pNode->NumLinks(); link++) 
+	while ( pending.Count() )
 	{
-		CAI_Link *pLink = pNode->GetLinkByIndex(link);
-		CAI_Node *pLinkedNode = ( pLink->m_iDestID == pNode->GetId()) ? ppNodes[pLink->m_iSrcID] : ppNodes[pLink->m_iDestID];
-		if ( pLinkedNode->GetZone() == AI_NODE_ZONE_UNKNOWN )
-			FloodFillZone( ppNodes, pLinkedNode, zone );
-			
-		Assert( pLinkedNode->GetZone() == pNode->GetZone() && pNode->GetZone() == zone );
+		pNode = pending.Tail();
+		pending.RemoveMultipleFromTail( 1 );
+		for ( int link = 0; link < pNode->NumLinks(); ++link )
+		{
+			CAI_Link *pLink = pNode->GetLinkByIndex( link );
+			CAI_Node *pLinkedNode = ppNodes[pLink->DestNodeID( pNode->GetId() )];
+			if ( pLinkedNode->GetZone() == AI_NODE_ZONE_UNKNOWN )
+			{
+				pLinkedNode->SetZone( zone );
+				pending.AddToTail( pLinkedNode );
+			}
+			Assert( pLinkedNode->GetZone() == zone );
+		}
 	}
 }
 
@@ -2521,6 +2527,8 @@ void CAI_NetworkBuilder::InitClimbNodePosition(CAI_Network *pNetwork, CAI_Node *
 			if (abs(pNode->GetOrigin().z - floorZ) < 36)
 			{
 				CAI_Node *new_node		= pNetwork->AddNode( pNode->GetOrigin(), pNode->m_flYaw );
+				if ( !new_node )
+					break;
 				new_node->m_pHint			= NULL;
 				new_node->m_eNodeType		= NODE_CLIMB;
 				new_node->m_eNodeInfo		= pNode->m_eNodeInfo;

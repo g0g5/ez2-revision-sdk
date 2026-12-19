@@ -33,7 +33,11 @@ class CAI_NetworkManager;
 //-----------------------------------------------------------------------------
 
 #define	AI_MAX_NODE_LINKS 30
+#ifdef EZ2
+#define MAX_NODES 8192
+#else
 #define MAX_NODES 1500
+#endif
 
 //-----------------------------------------------------------------------------
 // 
@@ -90,7 +94,7 @@ public:
 	CAI_Network();
 	~CAI_Network();
 
-	CAI_Node *		AddNode( const Vector &origin, float yaw );						// Returns a new node in the network
+	CAI_Node *		AddNode( const Vector &origin, float yaw );						// NULL if the network is full
 	CAI_Link *		CreateLink( int srcID, int destID, CAI_DynamicLink *pDynamicLink = NULL );
 
 	bool			IsConnected(int srcID, int destID);	// Use during run time
@@ -168,6 +172,9 @@ private:
 	};
 
 	int					m_iNumNodes;				// Number of nodes in this network
+#ifdef EZ2
+	bool				m_bNodeLimitExceeded;
+#endif
 	CAI_Node**			m_pAInode;					// Array of all nodes in this network
 
 	enum

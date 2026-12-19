@@ -237,10 +237,18 @@ int CNodeEnt::Spawn( const char *pMapData )
 		return -1;
 	}
 	
-	// ---------------------------------------------------------------------------------
-	//  First check if this node has a hint.  If so create a hint entity
-	// ---------------------------------------------------------------------------------
-	CAI_Hint *pHint = NULL;
+	// Reserve the node before creating a hint so a rejected node leaves no dangling hint.
+	const bool bLoaded = g_pAINetworkManager->NetworksLoaded() && !engine->IsInEditMode();
+	const int nodeIndex = m_nNodeCount++;
+	CAI_Node *new_node = bLoaded ? g_pBigAINet->GetNode( nodeIndex, false ) :
+		g_pBigAINet->AddNode( GetAbsOrigin(), GetAbsAngles().y );
+	if ( !new_node )
+	{
+		if ( bLoaded && nodeIndex == g_pBigAINet->NumNodes() )
+			Warning( "Map has more AI nodes than the loaded graph (%d); rebuild the graph.\n", nodeIndex );
+		UTIL_RemoveImmediate( this );
+		return -1;
+	}
 
 	if ( ClassMatches( "info_node_hint" ) || ClassMatches( "info_node_air_hint" )
 #ifdef MAPBASE
@@ -250,9 +258,10 @@ int CNodeEnt::Spawn( const char *pMapData )
 	{
 		if ( m_NodeData.nHintType || m_NodeData.strGroup != NULL_STRING || m_NodeData.strEntityName != NULL_STRING )
 		{
-			m_NodeData.nNodeID = m_nNodeCount;
-			pHint = CAI_HintManager::CreateHint( &m_NodeData, pMapData );
+			m_NodeData.nNodeID = new_node->GetId();
+			CAI_Hint *pHint = CAI_HintManager::CreateHint( &m_NodeData, pMapData );
 			pHint->AddSpawnFlags( GetSpawnFlags() );
+			new_node->SetHint( pHint );
 		}
 	}
 
@@ -261,34 +270,11 @@ int CNodeEnt::Spawn( const char *pMapData )
 	//  If we loaded from disk, we can discard all these node ents as soon as they spawn
 	//  unless we are in WC edited mode
 	// ---------------------------------------------------------------------------------
-	if ( g_pAINetworkManager->NetworksLoaded() && !engine->IsInEditMode())
+	if ( bLoaded )
 	{
-		// If hint exists for this node, set it
-		if (pHint)
-		{
-			CAI_Node *pNode = g_pBigAINet->GetNode(m_nNodeCount);
-			if (pNode)
-				pNode->SetHint( pHint );
-			else
-			{
-				DevMsg("AI node graph corrupt\n");
-			}
-		}
-		m_nNodeCount++;
 		UTIL_RemoveImmediate( this );
 		return -1;
-	}	
-	else
-	{
-		m_nNodeCount++;
 	}
-
-	// ---------------------------------------------------------------------------------
-	//	Add a new node to the network
-	// ---------------------------------------------------------------------------------
-	// For now just using one big AI network
-	CAI_Node *new_node = g_pBigAINet->AddNode( GetAbsOrigin(), GetAbsAngles().y );
-	new_node->SetHint( pHint );
 
 	// -------------------------------------------------------------------------
 	//  Update table of how each WC id relates to each engine ID	

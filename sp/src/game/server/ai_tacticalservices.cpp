@@ -373,8 +373,7 @@ int CAI_TacticalServices::FindCoverNode(const Vector &vNearPos, const Vector &vT
 	// We're going to search for a cover node by expanding to our current node's neighbors
 	// and then their neighbors, until cover is found, or all nodes are beyond MaxDist
 	// ------------------------------------------------------------------------------------
-	AI_NearNode_t *pBuffer = (AI_NearNode_t *)stackalloc( sizeof(AI_NearNode_t) * GetNetwork()->NumNodes() );
-	CNodeList list( pBuffer, GetNetwork()->NumNodes() );
+	CNodeList list( 0, GetNetwork()->NumNodes() );
 	CVarBitVec wasVisited(GetNetwork()->NumNodes());	// Nodes visited
 
 	// mark start as visited
@@ -526,8 +525,7 @@ int CAI_TacticalServices::FindLosNode(const Vector &vThreatPos, const Vector &vT
 	// We're going to search for a shoot node by expanding to our current node's neighbors
 	// and then their neighbors, until a shooting position is found, or all nodes are beyond MaxDist
 	// ------------------------------------------------------------------------------------
-	AI_NearNode_t *pBuffer = (AI_NearNode_t *)stackalloc( sizeof(AI_NearNode_t) * GetNetwork()->NumNodes() );
-	CNodeList list( pBuffer, GetNetwork()->NumNodes() );
+	CNodeList list( 0, GetNetwork()->NumNodes() );
 	CVarBitVec wasVisited(GetNetwork()->NumNodes());	// Nodes visited
 
 	// mark start as visited
