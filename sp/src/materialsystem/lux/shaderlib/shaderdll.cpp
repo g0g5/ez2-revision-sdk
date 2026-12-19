@@ -13,6 +13,7 @@
 #include "ishadersystem.h"
 #include "materialsystem/ishaderapi.h"
 #include "shaderlib_cvar.h"
+#include "icvar.h"
 #include "mathlib/mathlib.h"
 #include "tier1/tier1.h"
 #include "color.h"
@@ -184,7 +185,16 @@ bool CShaderDLL::Connect( CreateInterfaceFn factory, bool bIsMaterialSystem )
 	if ( !bIsMaterialSystem )
 	{
 		ConnectTier1Libraries( &factory, 1 );
-  		InitShaderLibCVars( factory );
+		InitShaderLibCVars( factory );
+
+		// Stock Hammer keeps studio header pointers when the model cache evicts
+		// entries. Pin headers before it builds the first VMF preview helpers.
+		if ( g_pCVar && !V_stricmp( V_UnqualifiedFileName( CommandLine()->GetParm( 0 ) ), "hammer.exe" ) )
+		{
+			ConVar *pLockModels = g_pCVar->FindVar( "mod_lock_mdls_on_load" );
+			if ( pLockModels )
+				pLockModels->SetValue( 1 );
+		}
 	}
 
 	g_bHammerPlusPlus = strstr(CommandLine()->GetParm(0), "hammerplusplus.exe");
