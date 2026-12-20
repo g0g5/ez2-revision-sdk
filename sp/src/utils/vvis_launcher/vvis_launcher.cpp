@@ -13,6 +13,7 @@
 #include "tier1/strtools.h"
 #include "tier0/icommandline.h"
 #include "ilaunchabledll.h"
+#include "../common/revision_launcher.h"
 
 
 
@@ -55,18 +56,18 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 #else
-	// Coming through!
-	const char *pDLLName = "vvis_dll.dll";
-
-	// With this, we just load the DLL with our filename.
-	// This allows for custom DLLs without having to bother with the launcher.
-	char filename[128];
-	Q_FileBase(argv[0], filename, sizeof(filename));
-	Q_snprintf(filename, sizeof(filename), "%s_dll.dll", filename);
-	pDLLName = filename;
+	char filename[512];
+	bool revision = GetRevisionCompanion( "revision_vvis.exe", filename, sizeof( filename ) );
+	if ( !revision )
+	{
+		char base[128];
+		Q_FileBase( argv[0], base, sizeof( base ) );
+		Q_snprintf( filename, sizeof( filename ), "%s_dll.dll", base );
+	}
+	const char *pDLLName = filename;
 
 	CSysModule *pModule = Sys_LoadModule( pDLLName );
-	if ( !pModule )
+	if ( !pModule && !revision )
 	{
 		// Try loading the default then
 		pDLLName = "vvis_dll.dll";
@@ -78,6 +79,8 @@ int main(int argc, char* argv[])
 		printf( "vvis launcher error: can't load %s\n%s", pDLLName, GetLastErrorString() );
 		return 1;
 	}
+	if ( revision )
+		PrintRevisionCompanion( pModule );
 #endif
 
 	CreateInterfaceFn fn = Sys_GetFactory( pModule );

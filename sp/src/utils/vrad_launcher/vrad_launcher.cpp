@@ -12,6 +12,7 @@
 #include <direct.h>
 #include "tier1/strtools.h"
 #include "tier0/icommandline.h"
+#include "../common/revision_launcher.h"
 
 
 char* GetLastErrorString()
@@ -77,7 +78,8 @@ int main(int argc, char* argv[])
 
 	// First, look for vrad.redirect and load the dll specified in there if possible.
 	CSysModule *pModule = NULL;
-	FILE *fp = fopen( redirectFilename, "rt" );
+	bool revision = GetRevisionCompanion( "revision_vrad.exe", dllName, sizeof( dllName ) );
+	FILE *fp = revision ? NULL : fopen( redirectFilename, "rt" );
 	if ( fp )
 	{
 		if ( fgets( dllName, sizeof( dllName ), fp ) )
@@ -103,9 +105,15 @@ int main(int argc, char* argv[])
 		if (mode && (! both_arg))
 			continue;
 		
+		if ( revision )
+		{
+			pModule = Sys_LoadModule( dllName );
+			if ( pModule )
+				PrintRevisionCompanion( pModule );
+		}
 #ifdef MAPBASE
 		// Coming through!
-		if ( !pModule )
+		if ( !pModule && !revision )
 		{
 			// With this, we just load the DLL with our filename.
 			// This allows for custom DLLs without having to bother with the launcher.
@@ -116,8 +124,7 @@ int main(int argc, char* argv[])
 		}
 #endif
 
-		// If it didn't load the module above, then use the 
-		if ( !pModule )
+		if ( !pModule && !revision )
 		{
 			strcpy( dllName, "vrad_dll.dll" );
 			pModule = Sys_LoadModule( dllName );
@@ -132,7 +139,7 @@ int main(int argc, char* argv[])
 		CreateInterfaceFn fn = Sys_GetFactory( pModule );
 		if( !fn )
 		{
-			printf( "vrad_launcher error: can't get factory from vrad_dll.dll\n" );
+			printf( "vrad_launcher error: can't get factory from %s\n", dllName );
 			Sys_UnloadModule( pModule );
 			return 2;
 		}
@@ -141,7 +148,7 @@ int main(int argc, char* argv[])
 		IVRadDLL *pDLL = (IVRadDLL*)fn( VRAD_INTERFACE_VERSION, &retCode );
 		if( !pDLL )
 		{
-			printf( "vrad_launcher error: can't get IVRadDLL interface from vrad_dll.dll\n" );
+			printf( "vrad_launcher error: can't get IVRadDLL interface from %s\n", dllName );
 			Sys_UnloadModule( pModule );
 			return 3;
 		}
