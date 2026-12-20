@@ -4,7 +4,11 @@
 //
 //===========================================================================//
 
+#ifdef REVISION_LUX
+#include "lux_compat.h"
+#else
 #include "BaseVSShader.h"
+#endif
 #include "depth_of_field_vs20.inc"
 #include "depth_of_field_ps20b.inc"
 #include "convar.h"
