@@ -91,6 +91,49 @@ linked files. To install an E:Z mod, copy its complete mod directory, including
 the published bin files and required game content, to Steam/SteamApps/sourcemods.
 The EZ2 content directory must be supplied separately.
 
+### Use Revision map compilers in Hammer and Hammer++
+
+Close both editors and any running Revision compilers. Use a complete EZ2
+installation with an ASCII path and an existing **EZ2 Revision** profile in
+each editor. From the SDK root, build and install all five files together:
+
+```powershell
+$engine = 'C:\Program Files (x86)\Steam\steamapps\common\EntropyZero2'
+./build.ps1 -Group maptools
+./scripts/Deploy-MapTools.ps1 -EngineDirectory $engine
+```
+
+The script copies the published compilers from `sp/game/bin` into the
+engine's `bin` alongside its x86 runtime (including tier0, vstdlib and
+filesystem_stdio). No global PATH change is needed. It saves each config
+with a `.revision-original` suffix and changes only the three compiler
+fields under **EZ2 Revision → Hammer** in `bin/GameConfig.txt` and
+`bin/hammerplusplus/hammerplusplus_gameconfig.txt`:
+
+| Field | Executable | Companion in the same directory |
+| --- | --- | --- |
+| BSP | `revision_vbsp.exe` | — |
+| Vis | `revision_vvis.exe` | `revision_vvis_dll.dll` |
+| Light | `revision_vrad.exe` | `revision_vrad_dll.dll` |
+
+Select **EZ2 Revision** in each editor. Use **Run Map** with BSP, VIS
+and RAD set to **Normal** on separate copies of a sealed VMF. Expert
+presets must use `$bsp_exe`, `$vis_exe` and `$light_exe` rather than hard-coded
+paths. Check the three command paths and the two **Revision module**
+lines in the compile log. The renamed launchers require their own DLLs
+even when the engine has a `vrad.redirect` or stock DLLs installed.
+
+To uninstall or before deploying a new build, close the editors and tools:
+
+```powershell
+./scripts/Deploy-MapTools.ps1 -EngineDirectory $engine -Restore
+```
+
+This restores the six saved field values, retains unrelated editor changes
+and removes the five copies and both backups. Stock compilers and other
+profiles stay in place. For in-game cubemap baking, install BSPPack separately
+as described below.
+
 ### BSP pakfiles
 
 ```powershell
