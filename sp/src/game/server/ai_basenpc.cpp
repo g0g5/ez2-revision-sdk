@@ -13466,6 +13466,16 @@ void CAI_BaseNPC::RestoreConditions( IRestore &restore, CAI_ScheduleBits *pCondi
 //-----------------------------------------------------------------------------
 bool CAI_BaseNPC::KeyValue( const char *szKeyName, const char *szValue )
 {
+#ifdef MAPBASE
+	// Older Revision FGDs used these names for NPC jump limits.
+	if ( !Q_stricmp( szKeyName, "maxUp" ) )
+		szKeyName = "JumpUpOverride";
+	else if ( !Q_stricmp( szKeyName, "maxDown" ) )
+		szKeyName = "JumpDownOverride";
+	else if ( !Q_stricmp( szKeyName, "maxDist" ) )
+		szKeyName = "JumpDistOverride";
+#endif
+
 	bool bResult = BaseClass::KeyValue( szKeyName, szValue );
 
 	if( !bResult )
