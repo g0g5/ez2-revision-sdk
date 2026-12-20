@@ -58,7 +58,7 @@ set(revision_sources
     stdshaders/shadersource/triplanar/Triplanar_displacement.cpp
     stdshaders/shadersource/triplanar/Triplanar_model.cpp)
 list(TRANSFORM revision_sources PREPEND "${lux_dir}/")
-set(compat_sources depthwrite.cpp eyeglint_dx9.cpp MonitorScreen_dx9.cpp
+set(compat_sources depthoffield_dx9.cpp depthwrite.cpp eyeglint_dx9.cpp MonitorScreen_dx9.cpp
     windowimposter_dx90.cpp worldtwotextureblend.cpp)
 list(TRANSFORM compat_sources PREPEND "${REVISION_SRC}/materialsystem/stdshaders/")
 list(APPEND revision_sources ${compat_sources} "${REVISION_SRC}/public/tier0/memoverride.cpp")
