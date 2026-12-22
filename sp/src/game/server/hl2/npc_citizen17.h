@@ -220,7 +220,7 @@ public:
 
 	CitizenType_t	GetCitiznType() { return m_Type; }
 
-	bool			GiveBackupWeapon( CBaseCombatWeapon * pWeapon, CBaseEntity * pActivator );
+	virtual bool	GiveBackupWeapon( CBaseCombatWeapon * pWeapon, CBaseEntity * pActivator );
 	bool			TrySpeakBeg();
 
 	inline bool		IsSurrendered() { return m_SurrenderBehavior.IsSurrendered(); } //{ return GetContextValue( "surrendered" )[0] == '1'; };
@@ -378,7 +378,7 @@ public:
 	void			SetCitizenType( int iType ) { m_Type = (CitizenType_t)iType; }
 #endif
 
-private:
+protected:
 	//-----------------------------------------------------
 	// Conditions, Schedules, Tasks
 	//-----------------------------------------------------
@@ -432,6 +432,7 @@ private:
 
 	//-----------------------------------------------------
 	
+private:
 	int				m_nInspectActivity;
 	float			m_flNextFearSoundTime;
 	float			m_flStopManhackFlinch;
@@ -549,9 +550,7 @@ private:
 	DECLARE_ENT_SCRIPTDESC();
 #endif
 	DECLARE_DATADESC();
-#ifdef _XBOX
 protected:
-#endif
 	DEFINE_CUSTOM_AI;
 };
 

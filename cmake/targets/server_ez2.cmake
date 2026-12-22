@@ -20,6 +20,7 @@ list(APPEND revision_sources
     "${REVISION_SRC}/game/server/ez2/npc_egg.cpp"
     "${REVISION_SRC}/game/server/ez2/npc_lightstalk.cpp"
     "${REVISION_SRC}/game/server/ez2/npc_flyingpredator.cpp"
+    "${REVISION_SRC}/game/server/ez2/npc_hevcitizen.cpp"
     "${REVISION_SRC}/game/server/ez2/npc_husk_base.cpp"
     "${REVISION_SRC}/game/server/ez2/npc_husk_soldier.cpp"
     "${REVISION_SRC}/game/server/ez2/npc_husk_police.cpp"

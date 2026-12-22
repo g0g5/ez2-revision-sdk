@@ -1498,6 +1498,15 @@ void CPropCombineBall::OnHitEntity( CBaseEntity *pHitEntity, float flSpeed, int 
 	{
 		if ( pHitEntity->PassesDamageFilter( info ) )
 		{
+#ifdef EZ2
+			// A live HEV rebel needs an impulse even on the direct dissolve path,
+			// which never calls TakeDamage. Use the incoming, not reflected, velocity.
+			if ( FClassnameIs( pHitEntity, "npc_hevcitizen" ) && pHitEntity->IsAlive() )
+			{
+				pHitEntity->ApplyAbsVelocityImpulse( pEvent->preVelocity[index] );
+				info.SetDamageType( DMG_ENERGYBEAM );
+			}
+#endif
 			if( WasFiredByNPC() || m_nMaxBounces == -1 )
 			{
 				// Since Combine balls fired by NPCs do a metered dose of damage per impact, we have to ignore touches
