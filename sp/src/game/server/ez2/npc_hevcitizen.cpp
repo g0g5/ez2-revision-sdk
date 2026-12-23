@@ -17,10 +17,9 @@ class CNPC_HEVCitizen : public CNPC_Citizen
 	DECLARE_DATADESC();
 
 public:
-	CNPC_HEVCitizen() : m_bAutoSwitchWeapons( true ), m_iRange( RANGE_MEDIUM ) {}
+	CNPC_HEVCitizen() : m_bAutoSwitchWeapons( true ), m_bLongJump( false ), m_iRange( RANGE_MEDIUM ) {}
 
 	void SelectModel() OVERRIDE;
-	void Precache() OVERRIDE;
 	void NPCInit() OVERRIDE;
 	int OnTakeDamage_Alive( const CTakeDamageInfo &info ) OVERRIDE;
 	float GetIdealSpeed() const OVERRIDE;
@@ -52,7 +51,11 @@ private:
 	};
 	enum { RANGE_CLOSE, RANGE_MEDIUM, RANGE_LONG };
 
-	void ProcessAdditionalWeapons( bool bPrecache );
+	void InputEnableLongJumpModule( inputdata_t &inputdata ) { m_bLongJump = true; }
+	void InputDisableLongJumpModule( inputdata_t &inputdata ) { m_bLongJump = false; }
+	void InputEnableAutoSwitchWeapons( inputdata_t &inputdata ) { m_bAutoSwitchWeapons = true; }
+	void InputDisableAutoSwitchWeapons( inputdata_t &inputdata );
+
 	bool CanChangeEquipment();
 	bool ShouldSwitchWeapon();
 	int SelectWeaponSlot();
@@ -61,7 +64,6 @@ private:
 	bool CanTakeMedicine( CBaseEntity *pItem );
 	CBaseEntity *FindMedicine();
 
-	string_t m_iszAdditionalWeapons;
 	string_t m_iszCloseWeapon;
 	string_t m_iszLongWeapon;
 	bool m_bAutoSwitchWeapons;
@@ -77,11 +79,14 @@ private:
 LINK_ENTITY_TO_CLASS( npc_hevcitizen, CNPC_HEVCitizen );
 
 BEGIN_DATADESC( CNPC_HEVCitizen )
-	DEFINE_KEYFIELD( m_iszAdditionalWeapons, FIELD_STRING, "AdditionalWeapons" ),
 	DEFINE_KEYFIELD( m_iszCloseWeapon, FIELD_STRING, "CloseRangeWeapon" ),
 	DEFINE_KEYFIELD( m_iszLongWeapon, FIELD_STRING, "LongRangeWeapon" ),
 	DEFINE_KEYFIELD( m_bAutoSwitchWeapons, FIELD_BOOLEAN, "AutoSwitchWeapons" ),
 	DEFINE_KEYFIELD( m_bLongJump, FIELD_BOOLEAN, "HasLongJumpModule" ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "EnableLongJumpModule", InputEnableLongJumpModule ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "DisableLongJumpModule", InputDisableLongJumpModule ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "EnableAutoSwitchWeapons", InputEnableAutoSwitchWeapons ),
+	DEFINE_INPUTFUNC( FIELD_VOID, "DisableAutoSwitchWeapons", InputDisableAutoSwitchWeapons ),
 	DEFINE_FIELD( m_iRange, FIELD_INTEGER ),
 	DEFINE_FIELD( m_flNextWeaponCheck, FIELD_TIME ),
 	DEFINE_CUSTOM_FIELD( m_WeaponGesture, ActivityDataOps() ),
@@ -97,50 +102,19 @@ void CNPC_HEVCitizen::SelectModel()
 		SetModelName( AllocPooledString( "models/hevsuit_sci.mdl" ) );
 }
 
-void CNPC_HEVCitizen::Precache()
-{
-	BaseClass::Precache();
-	ProcessAdditionalWeapons( true );
-}
-
 void CNPC_HEVCitizen::NPCInit()
 {
 	// NPCInit copies the starting health to max health and equips additionalequipment.
 	m_iHealth = 150;
 	AddEFlags( EFL_NO_DISSOLVE );
 	BaseClass::NPCInit();
-	if ( CapabilitiesGet() & bits_CAP_USE_WEAPONS )
-		ProcessAdditionalWeapons( false );
 }
 
-void CNPC_HEVCitizen::ProcessAdditionalWeapons( bool bPrecache )
+void CNPC_HEVCitizen::InputDisableAutoSwitchWeapons( inputdata_t &inputdata )
 {
-	if ( m_iszAdditionalWeapons == NULL_STRING )
-		return;
-
-	CUtlStringList names;
-	V_SplitString( STRING( m_iszAdditionalWeapons ), ";", names );
-	CUtlVector<string_t> weapons;
-	if ( m_spawnEquipment != NULL_STRING && !FStrEq( STRING( m_spawnEquipment ), "0" ) )
-		weapons.AddToTail( m_spawnEquipment );
-
-	for ( int i = 0; i < names.Count() && weapons.Count() < MAX_WEAPONS; ++i )
-	{
-		Q_StripPrecedingAndTrailingWhitespace( names[i] );
-		Q_strlower( names[i] );
-		if ( Q_strncmp( names[i], "weapon_", 7 ) )
-			continue;
-
-		string_t name = AllocPooledString( names[i] );
-		if ( weapons.HasElement( name ) )
-			continue;
-
-		weapons.AddToTail( name );
-		if ( bPrecache )
-			UTIL_PrecacheOther( names[i] );
-		else if ( !Weapon_OwnsThisType( names[i] ) )
-			GiveWeaponHolstered( name );
-	}
+	m_bAutoSwitchWeapons = false;
+	// Cancel a pending switch, but let an active holster/draw sequence finish.
+	ClearCondition( COND_HEV_SWITCH_WEAPON );
 }
 
 int CNPC_HEVCitizen::OnTakeDamage_Alive( const CTakeDamageInfo &info )
@@ -232,7 +206,7 @@ int CNPC_HEVCitizen::WeaponScore( CBaseCombatWeapon *pWeapon, float distance )
 	if ( preference != NULL_STRING && FClassnameIs( pWeapon, STRING( preference ) ) )
 		return score + 50;
 
-	if ( FClassnameIs( pWeapon, "weapon_crossbow" ) || FClassnameIs( pWeapon, "weapon_sniperrifle" ) )
+	if ( FClassnameIs( pWeapon, "weapon_crossbow" ) || FClassnameIs( pWeapon, "weapon_css_sg550" ) )
 		return score + ( m_iRange == RANGE_LONG ? 40 : m_iRange == RANGE_MEDIUM ? 25 : 10 );
 
 	switch ( pWeapon->WeaponClassify() )
